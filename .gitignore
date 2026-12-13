@@ -43,7 +43,8 @@ sidecar/.venv-build/
 .tauri/
 artifacts/
 src-tauri/binaries/
-src-tauri/resources/sidecar/
+src-tauri/resources/sidecar/*
+!src-tauri/resources/sidecar/.gitkeep
 .test-data/
 tools/
 *.epub
