@@ -26,7 +26,12 @@ const python =
     : path.join(REPO, '.venv', 'bin', 'python'));
 
 // 1) Seed (idempotent) — best effort, never blocks UI-only runs.
-if (fs.existsSync(python)) {
+// NS_DEV_WEB_PYTHON may be a bare command name resolved via PATH (CI
+// sets `python`); only path-like values are existence-checked directly.
+const pythonOk = /[\\/]/.test(python)
+  ? fs.existsSync(python)
+  : spawnSync(python, ['--version']).status === 0;
+if (pythonOk) {
   const seeded = spawnSync(
     python,
     [path.join(HERE, 'seed-dev-db.py')],

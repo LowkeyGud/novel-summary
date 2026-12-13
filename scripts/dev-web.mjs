@@ -24,8 +24,9 @@
  * Both children are killed when this process exits. The sidecar also watches
  * this process via NOVEL_SUMMARY_PARENT_PID and self-terminates if we die.
  *
+ * Docs: docs/dev/DEV-WEB.md
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +55,13 @@ function fail(msg) {
   process.exit(1);
 }
 
-if (!fs.existsSync(python)) {
+// NS_DEV_WEB_PYTHON may be a bare command name resolved via PATH (CI
+// sets `python`); only path-like values are existence-checked directly.
+const pythonIsBareName = !/[\\/]/.test(python);
+const pythonOk = pythonIsBareName
+  ? spawnSync(python, ['--version']).status === 0
+  : fs.existsSync(python);
+if (!pythonOk) {
   fail(
     `Python interpreter not found: ${python}\n` +
       `Set NS_DEV_WEB_PYTHON to your NovelSummary .venv python and retry.`,
