@@ -1,0 +1,189 @@
+/* Job engine strip — live durable-job surface (Phase 3). */
+
+.job-engine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-4) var(--space-6) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.job-engine__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.job-engine__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.job-engine__link {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.job-engine button.job-engine__link {
+  margin-left: 0;
+  color: var(--color-primary);
+}
+
+.job-engine__link--live {
+  margin-left: auto;
+  color: var(--color-success);
+}
+
+.job-engine__link--connecting,
+.job-engine__link--reconnecting {
+  margin-left: auto;
+  color: var(--color-warning);
+}
+
+.job-engine__banner {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-warning) 10%, var(--color-surface));
+}
+
+.job-engine__muted {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.job-engine__jobs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.job-engine__job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.job-engine__job:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.job-engine__job-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.job-engine__job-title {
+  font-weight: 600;
+}
+
+.job-engine__badge {
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  background: var(--color-surface-alt);
+  color: var(--color-muted);
+}
+
+.job-engine__badge--summarizing,
+.job-engine__badge--scraping,
+.job-engine__badge--exporting,
+.job-engine__badge--queued {
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  color: var(--color-primary);
+}
+
+.job-engine__badge--interrupted,
+.job-engine__badge--paused {
+  background: color-mix(in srgb, var(--color-warning) 16%, var(--color-surface));
+  color: var(--color-warning);
+}
+
+.job-engine__badge--failed {
+  background: color-mix(in srgb, var(--color-error) 14%, var(--color-surface));
+  color: var(--color-error);
+}
+
+.job-engine__badge--done {
+  background: color-mix(in srgb, var(--color-success) 14%, var(--color-surface));
+  color: var(--color-success);
+}
+
+.job-engine__badge--away {
+  border: 1px dashed var(--color-border);
+  background: transparent;
+}
+
+.job-engine__reason {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--color-text);
+}
+
+.job-engine__fix {
+  color: var(--color-muted);
+}
+
+.job-engine__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.job-engine__button {
+  padding: 3px var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+}
+
+.job-engine__button:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.job-engine__button:disabled {
+  opacity: 0.55;
+}
+
+.job-engine__button--primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.job-engine__button--primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  color: var(--color-on-primary);
+}
+
+.job-engine__button--active {
+  border-color: var(--color-success);
+  color: var(--color-success);
+}
+
+.job-engine__log {
+  border-top: 1px dashed var(--color-border);
+  padding-top: var(--space-2);
+  word-break: break-word;
+}

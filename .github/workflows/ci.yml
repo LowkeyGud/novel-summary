@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  verify:
+    name: Lint, Type-check, and Tests (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.21.0"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "sidecar/requirements*.txt"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install sidecar test dependencies
+        run: python -m pip install -r sidecar/requirements-dev.txt
+
+      # tauri-build requires the externalBin sidecar file to exist even for
+      # `cargo check`; the frozen binary is a build artifact (see
+      # scripts/build-sidecar.ps1), so drop an empty placeholder here.
+      # The release workflow builds the real sidecar before `tauri build`.
+      - name: Placeholder sidecar binary for cargo check
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path "src-tauri\binaries" -Force | Out-Null
+          New-Item -ItemType File -Path "src-tauri\binaries\novel-summary-sidecar-x86_64-pc-windows-msvc.exe" -Force | Out-Null
+
+      - name: Run full verification suite (lint, type-check, pytest, vitest, cargo check/test)
+        run: pnpm test:all
+
+  theme-matrix:
+    name: Theme contrast matrix (4 themes, real browser)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.21.0"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "sidecar/requirements*.txt"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install sidecar dependencies (dev:web runs the sidecar from source)
+        run: python -m pip install -r sidecar/requirements-dev.txt
+
+      # jsdom axe cannot compute colour contrast — this job runs REAL
+      # Chromium (the runner's preinstalled Edge; never `playwright install`)
+      # against `pnpm dev:web` and gates on zero color-contrast violations
+      # in light/dark/sepia/custom across every view and key dialog.
+      # NS_DEV_WEB_PYTHON=python → the setup-python interpreter (no .venv in CI).
+      - name: Run theme matrix
+        env:
+          NS_DEV_WEB_PYTHON: python
+        run: pnpm --dir frontend test:a11y
+
+      - name: Upload matrix artifacts (screenshots + axe reports)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: theme-matrix
+          path: artifacts/theme-matrix
+          if-no-files-found: warn

@@ -1,0 +1,21 @@
+name: scribblehub
+priority: 90
+domains:
+  - scribblehub.com
+toc:
+  container_selector: "ol.toc_ol, .toc_w"
+  link_selector: "a.toc_a, a[href*='/chapter/']"
+  next_page_selector: "a.page-link.next, a[rel='next']"
+  reverse_order: null
+metadata:
+  title_selector: "div.fic_title"
+  author_selector: "span.auth_name_fic"
+  cover_selector: "div.fic_image img"
+chapter:
+  title_selector: "div.chapter-title"
+  content_selector: "#chp_raw, #chp_contents"
+  remove_selectors:
+    - ".wi_authornotes"
+    - ".ads"
+    - ".chp_stats_feature"
+  min_content_chars: 40

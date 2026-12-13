@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- Fixture chat page for summarizer tests (Agent B).
+
+     A minimal "custom ChatGPT-like" site: one textarea input, a submit
+     button, one existing assistant message, a new-chat link and a login
+     avatar. Element counts mirror the SEEDED selectors of
+     contracts/summarizer-config.json (see tests/fake_browser.py
+     fixture_selector_counts) so selector-doctor tests have a "ready"
+     fixture, and deleting/renaming nodes simulates redesigns. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture AI Chat</title>
+</head>
+<body>
+  <header>
+    <a href="/new" aria-label="New chat">New chat</a>
+    <div class="user-avatar" data-testid="profile"></div>
+  </header>
+  <main id="conversation">
+    <div class="message user-message">Hello</div>
+    <div class="assistant-message" data-message-author-role="assistant">
+      This is the fixture assistant response used by the selector doctor
+      tests. It is deliberately long enough to satisfy summary-length
+      validation in experiments that pipe it through the validator.
+    </div>
+  </main>
+  <footer>
+    <form>
+      <textarea aria-label="Chat input"></textarea>
+      <button type="submit" aria-label="Send message">Send</button>
+    </form>
+  </footer>
+</body>
+</html>

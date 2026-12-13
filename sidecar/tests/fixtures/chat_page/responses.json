@@ -1,0 +1,8 @@
+{
+  "_comment": "Recorded assistant answers for the Phase 4-B summarizer E2E (sidecar/tests/test_summarizer_e2e.py). Response #1 is byte-identical to the text in chat_page_finished.html (the recorded finished moment). Each answer must pass the frozen validator: 80-2000 chars, no error markers, not an echo of the chapter text.",
+  "responses": [
+    "Lin Feng trades bread for gossip at the river ford and follows the shrine markings north, where the grain magistrate's servants watch every traveller on the mountain road with quiet suspicion.",
+    "The caravan crosses the stone bridge at dusk and shelters inside the shrine ruins. A ledger found among the offerings points toward the estate, and a servant's warning raises the stakes for the journey ahead.",
+    "At the ford the hero bargains for passage, then climbs past the valley markers to the magistrate's gate. The household guards trade rumours about the mountain pass and a missing grain shipment."
+  ]
+}

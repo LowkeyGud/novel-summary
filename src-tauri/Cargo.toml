@@ -1,0 +1,29 @@
+# NovelSummary — Tauri 2 desktop shell (Windows-only).
+# Plain binary crate: no [lib] section and no mobile entry point, because the
+# app targets desktop (NSIS) only. `tauri dev` / `tauri build` are driven by
+# the root package.json (`pnpm tauri`).
+[package]
+name = "novel-summary"
+version = "1.0.0"
+description = "NovelSummary — Tauri desktop shell for the Python sidecar"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/LowkeyGud/novel-summary"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-shell = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Development-only MCP bridge (agent-driven UI testing). OPTIONAL: release
+# builds (without --features mcp) never compile it in.
+tauri-plugin-mcp-bridge = { version = "0.13", optional = true }
+
+[features]
+mcp = ["dep:tauri-plugin-mcp-bridge"]

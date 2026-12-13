@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window defaults. The Rust shell spawns the sidecar directly (Rust-side spawning needs no capability); notification is reserved for future JS use; window close is granted for the frontend Ctrl+Q quit shortcut. mcp-bridge:default is required by the dev-only MCP bridge and must be re-added here together with the mcp cargo feature for --features mcp dev runs.",
+  "windows": ["main", "splashscreen"],
+  "permissions": [
+    "core:default",
+    "notification:default",
+    "core:window:allow-close",
+    "core:webview:allow-set-webview-zoom",
+    "updater:default",
+    "updater:allow-check",
+    "updater:allow-download-and-install",
+    "process:default",
+    "process:allow-restart"
+  ]
+}

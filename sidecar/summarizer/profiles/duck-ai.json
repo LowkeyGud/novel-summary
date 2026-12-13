@@ -1,0 +1,48 @@
+{
+  "id": "duck-ai",
+  "name": "Duck.ai",
+  "url": "https://duck.ai/",
+  "note": "May need selector updates \u2014 guest-capable chat site; DOM may change. Verify selectors with the Doctor after any site redesign.",
+  "may_need_selector_updates": true,
+  "profile_dir": "duck-ai",
+  "builtin": true,
+  "verified": false,
+  "input_strategy": "auto",
+  "send_strategy": "auto",
+  "completion_strategy": "auto",
+  "extraction_strategy": "copy_then_dom",
+  "new_chat_strategy": "auto",
+  "new_chat_every_n": 10,
+  "selectors": {
+    "input": "textarea[name='user-prompt'], textarea[aria-label='Ask anything privately'], textarea, [contenteditable='true']",
+    "send_button": "button[aria-label='Send'], button[aria-label='Ask'], button[type='submit']",
+    "response_container": "[data-activeresponse], [id*='-assistant-message-']",
+    "stop_button": "button[aria-label='Stop generating'], button[aria-label*='Stop']",
+    "completion_indicator": "button[aria-label='Copy to clipboard']",
+    "new_chat_button": "button:has-text('New Chat'), a[href*='new'], button[aria-label*='New Chat']",
+    "login_indicator": "",
+    "message_container": "[data-activeresponse], [id*='-assistant-message-']"
+  },
+  "login_detect": {
+    "selectors": [],
+    "text_markers": [],
+    "logged_in_selectors": []
+  },
+  "captcha_detect": {
+    "selectors": [
+      ".cf-turnstile"
+    ],
+    "text_markers": [
+      "verify you are human",
+      "complete the following challenge"
+    ]
+  },
+  "timing": {
+    "min_interval_seconds": 25,
+    "cooldown_calls": 8,
+    "cooldown_seconds": 180,
+    "daily_quota": 0,
+    "response_stability_polls": 3,
+    "stall_grace_seconds": 45
+  }
+}

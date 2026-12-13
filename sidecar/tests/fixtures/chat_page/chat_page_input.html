@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeChat — new conversation</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #10141b; color: #e6e9ef; }
+  .app-shell { display: flex; min-height: 100vh; }
+  .sidebar { width: 240px; border-right: 1px solid #2a3040; padding: 12px; }
+  .new-chat { display: inline-block; padding: 8px 12px; border-radius: 8px;
+              background: #1f2530; text-decoration: none; }
+  .conversation-list { margin-top: 16px; font-size: 13px; color: #8b93a3; }
+  .chat-main { flex: 1; display: flex; flex-direction: column; }
+  .topbar { display: flex; justify-content: flex-end; align-items: center;
+            padding: 10px 16px; border-bottom: 1px solid #2a3040; }
+  .user-avatar { width: 28px; height: 28px; border-radius: 50%; background: #3d6bd6;
+                 display: inline-block; }
+  .messages { flex: 1; overflow-y: auto; padding: 16px 24px; }
+  .exchange { margin-bottom: 24px; }
+  .user-message { background: #1f2530; padding: 10px 14px; border-radius: 12px;
+                  white-space: pre-wrap; margin-bottom: 12px; }
+  [data-message-author-role="assistant"] { padding: 10px 14px; line-height: 1.6; }
+  .composer { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #2a3040; }
+  .composer textarea { flex: 1; background: #1a1f29; color: inherit;
+                       border: 1px solid #2a3040; border-radius: 8px; padding: 10px; }
+  .composer .btn-send { background: #3d6bd6; color: white; border: 0; border-radius: 8px;
+                        padding: 0 16px; }
+  .composer .btn-stop { background: #b3543f; color: white; border: 0; border-radius: 8px;
+                        padding: 0 16px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="new-chat" href="/new">New chat</a>
+    <nav class="conversation-list" aria-label="Conversation history"></nav>
+  </aside>
+  <main class="chat-main">
+    <header class="topbar">
+      <span class="user-avatar" role="img" aria-label="Account menu"></span>
+    </header>
+    <div class="messages" id="messages"></div>
+    <form class="composer" aria-label="Message composer">
+      <textarea aria-label="Message" placeholder="Send a message"></textarea>
+      <button type="submit" class="btn-send" aria-label="Send message">Send</button>
+    </form>
+  </main>
+</div>
+</body>
+</html>

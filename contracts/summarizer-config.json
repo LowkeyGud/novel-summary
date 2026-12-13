@@ -1,0 +1,23 @@
+{
+  "name": "user-custom-chat",
+  "url": "https://user-ai-site.example.com",
+  "selectors": {
+    "input": "textarea, [contenteditable='true']",
+    "send_button": "button[type='submit'], button[aria-label*='Send']",
+    "response_container": "[data-message-author-role='assistant'], .assistant-message",
+    "stop_button": "button[aria-label*='Stop']",
+    "completion_indicator": "[data-testid='copy-turn-action-button'], button[aria-label*='Copy']",
+    "new_chat_button": "a[href='/new'], button[aria-label*='New chat']",
+    "login_indicator": ".user-avatar, [data-testid='profile']",
+    "limit_regions": "",
+    "message_container": "[data-message-author-role='user'], .user-message"
+  },
+  "timing": {
+    "min_interval_seconds": 20,
+    "cooldown_calls": 8,
+    "cooldown_seconds": 180,
+    "daily_quota": 40,
+    "response_stability_polls": 3,
+    "stall_grace_seconds": 40
+  }
+}

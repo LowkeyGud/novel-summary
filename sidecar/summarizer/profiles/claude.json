@@ -1,0 +1,60 @@
+{
+  "id": "claude",
+  "name": "Claude",
+  "url": "https://claude.ai/new",
+  "note": "May need selector updates \u2014 requires sign-in; long pastes may become text attachments. Verify selectors with the Doctor after any site redesign.",
+  "may_need_selector_updates": true,
+  "profile_dir": "claude",
+  "builtin": true,
+  "verified": false,
+  "input_strategy": "auto",
+  "send_strategy": "auto",
+  "completion_strategy": "auto",
+  "extraction_strategy": "copy_then_dom",
+  "new_chat_strategy": "auto",
+  "new_chat_every_n": 10,
+  "selectors": {
+    "input": "div.ProseMirror[contenteditable='true'], [role='textbox'][contenteditable='true'], textarea, [contenteditable='true']",
+    "send_button": "button[aria-label='Send message'], button[aria-label*='Send'], role=button[name='Send message']",
+    "response_container": "[data-test-render-count] .font-claude-response, .font-claude-message, [data-is-streaming]",
+    "stop_button": "button[aria-label='Stop response'], button[aria-label*='Stop']",
+    "completion_indicator": "button[data-testid='action-bar-copy'], button[aria-label*='Copy']",
+    "new_chat_button": "a[href='/new'], button[aria-label*='New chat']",
+    "login_indicator": "[data-testid='user-menu-button'], button[aria-label*='Account']",
+    "regenerate_button": "button:has-text('Retry'), button[aria-label*='Retry']",
+    "quota_indicator": "",
+    "error_banner": "[role='alert']",
+    "attachment_indicator": "[data-testid='file-thumbnail'], [class*='attachment']",
+    "message_container": "[data-test-render-count] .font-claude-response, .font-claude-message, [data-is-streaming], [data-testid='user-message']"
+  },
+  "login_detect": {
+    "selectors": [
+      "button:has-text('Log in')",
+      "button:has-text('Continue with Google')"
+    ],
+    "text_markers": [
+      "sign in to claude",
+      "log in to continue"
+    ],
+    "logged_in_selectors": [
+      "[data-testid='user-menu-button']"
+    ]
+  },
+  "captcha_detect": {
+    "selectors": [
+      ".cf-turnstile"
+    ],
+    "text_markers": [
+      "verify you are human",
+      "checking your browser"
+    ]
+  },
+  "timing": {
+    "min_interval_seconds": 25,
+    "cooldown_calls": 8,
+    "cooldown_seconds": 180,
+    "daily_quota": 0,
+    "response_stability_polls": 3,
+    "stall_grace_seconds": 45
+  }
+}

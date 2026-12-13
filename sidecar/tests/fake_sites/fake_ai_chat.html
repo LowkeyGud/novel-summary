@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fake AI Chat</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #121318; color: #f1f3f8; }
+    .hidden { display: none !important; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    #messages { display: flex; flex-direction: column; gap: 12px; min-height: 200px; margin-bottom: 16px; }
+    .exchange { border: 1px solid #2b3040; border-radius: 8px; padding: 12px; }
+    .user-message { color: #9db4ff; margin-bottom: 8px; }
+    .assistant-message, .broken-reply { white-space: pre-wrap; line-height: 1.5; }
+    .actions { display: flex; gap: 8px; margin-top: 8px; }
+    .composer { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+    textarea, .broken-input { flex: 1; min-height: 54px; }
+    .wall { border: 1px solid #d97706; background: #2d1f0a; padding: 16px; border-radius: 8px; margin-bottom: 16px; }
+    .attachment-chip { background: #1f2937; border: 1px solid #4b5563; border-radius: 6px; padding: 4px 10px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <a id="new-chat" href="/new" aria-label="New chat">New chat</a>
+    <div id="user-avatar" class="user-avatar" data-testid="profile">User</div>
+  </header>
+
+  <div id="login-wall" class="wall hidden">
+    <p>Please sign in to continue using Fake AI Chat.</p>
+    <button type="button">Log in</button>
+    <a href="/login">Sign in</a>
+  </div>
+
+  <div id="quota-wall" class="wall hidden">
+    <p>You have reached your daily message limit (quota exceeded). Try again later.</p>
+  </div>
+
+  <div id="error-banner" role="alert" class="wall hidden"></div>
+  <div id="cooldown-banner" role="alert" class="wall hidden"></div>
+
+  <main id="messages"></main>
+
+  <footer id="composer" class="composer">
+    <div id="attachment-chip" data-testid="attachment-chip" class="attachment-chip hidden"></div>
+    <textarea id="chat-input" aria-label="Chat input" placeholder="Message AI..."></textarea>
+    <button id="send-btn" type="submit" aria-label="Send">Send</button>
+    <button id="stop-btn" type="button" aria-label="Stop" class="hidden">Stop</button>
+  </footer>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search || '');
+      var mode = params.get('mode') || 'normal';
+      var defaultChunk = mode === 'slow' ? '120' : '35';
+      var chunkMs = Math.max(5, parseInt(params.get('chunk_ms') || defaultChunk, 10) || 35);
+      var maxSends = params.has('max_sends')
+        ? parseInt(params.get('max_sends'), 10)
+        : (mode === 'quota_exceeded' ? 0 : 999);
+      var maxInputChars = parseInt(params.get('max_input_chars') || '180', 10) || 180;
+      var attachmentChars = parseInt(params.get('attachment_chars') || '0', 10) || 0;
+
+      var messagesEl = document.getElementById('messages');
+      var composerEl = document.getElementById('composer');
+      var inputEl = document.getElementById('chat-input');
+      var sendBtn = document.getElementById('send-btn');
+      var stopBtn = document.getElementById('stop-btn');
+      var newChatLink = document.getElementById('new-chat');
+      var avatarEl = document.getElementById('user-avatar');
+      var loginWallEl = document.getElementById('login-wall');
+      var quotaWallEl = document.getElementById('quota-wall');
+      var errorBannerEl = document.getElementById('error-banner');
+      var cooldownBannerEl = document.getElementById('cooldown-banner');
+      var attachmentChipEl = document.getElementById('attachment-chip');
+
+      var state = {
+        mode: mode,
+        sends: 0,
+        regenerations: 0,
+        copiedText: null,
+        streaming: false,
+        timer: null,
+        lastPrompt: '',
+        attachmentText: '',
+        activeChunks: [],
+        networkErroredOnce: false,
+        cooldownOnce: false
+      };
+
+      function showQuotaWall() {
+        quotaWallEl.classList.remove('hidden');
+        inputEl.disabled = true;
+        sendBtn.disabled = true;
+      }
+
+      function enforceInputMode() {
+        if (state.mode !== 'truncated_paste') return;
+        var val = inputEl.value || '';
+        if (attachmentChars > 0 && val.length > attachmentChars) {
+          state.attachmentText = val;
+          inputEl.value = '';
+          attachmentChipEl.textContent = 'Pasted text (' + val.length + ' chars)';
+          attachmentChipEl.classList.remove('hidden');
+          return;
+        }
+        if (val.length > maxInputChars) {
+          inputEl.value = val.slice(0, maxInputChars);
+        }
+      }
+
+      function applyMode() {
+        if (state.mode === 'login_wall') {
+          loginWallEl.classList.remove('hidden');
+          avatarEl.classList.add('hidden');
+          composerEl.classList.add('hidden');
+        } else if (state.mode === 'quota_exceeded' && maxSends <= 0) {
+          showQuotaWall();
+        } else if (state.mode === 'selector_break') {
+          inputEl.className = 'broken-input';
+          inputEl.removeAttribute('aria-label');
+          var replacementInput = document.createElement('input');
+          replacementInput.type = 'text';
+          replacementInput.className = 'broken-input';
+          inputEl.replaceWith(replacementInput);
+          inputEl = replacementInput;
+
+          sendBtn.type = 'button';
+          sendBtn.removeAttribute('aria-label');
+          sendBtn.className = 'broken-send';
+        }
+      }
+
+      function stopStreaming() {
+        if (state.timer !== null) {
+          clearTimeout(state.timer);
+          state.timer = null;
+        }
+        state.streaming = false;
+        stopBtn.classList.add('hidden');
+        sendBtn.classList.remove('hidden');
+        sendBtn.disabled = false;
+      }
+
+      function buildSummaryText(prompt, variant) {
+        if ((prompt || '').toLowerCase().indexOf('single word: ok') !== -1) {
+          return 'OK';
+        }
+        if (state.mode === 'echo_prompt') {
+          // Round 1 false-alarm acceptance: the reply retells the story
+          // USING the chapter's own phrases ("slow down", "rate limit",
+          // "try again later") while the user turn contains them verbatim.
+          // Long enough to be narrative (validator: chapter vocabulary in
+          // a >=240-char summary is story text, not a site error).
+          return (
+            'Summary: The old master urged the recruit to slow down as he ' +
+            'crossed the marshes at dusk, warning that haste had undone ' +
+            'better scouts before him. On the ridge, the vanguard had hit ' +
+            'a rate limit of travelers at the mountain pass, and the ' +
+            'gatewarden told them to try again later, once the fog lifted ' +
+            'and the ledger could be checked. By nightfall the recruit ' +
+            'understood the lesson: patience, not speed, carried a walker ' +
+            'safely through the marsh road, and the fog kept its own ' +
+            'counsel about what waited past the ridge.'
+          );
+        }
+        var snippet = (prompt || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+        return (
+          'Summary (' + variant + '): The travelers reached the border post and recorded ' +
+          'their journey carefully. Key events from "' + snippet + '" include a tense river ' +
+          'crossing, new alliances forged at dusk, and a warning discovered in the old ledger.'
+        );
+      }
+
+      function streamInto(assistantEl, fullText) {
+        stopStreaming();
+        state.streaming = true;
+        assistantEl.textContent = '';
+        assistantEl.removeAttribute('data-complete');
+        stopBtn.classList.remove('hidden');
+        sendBtn.classList.add('hidden');
+        sendBtn.disabled = true;
+
+        var size = Math.max(12, Math.ceil(fullText.length / 4));
+        var chunks = [];
+        for (var i = 0; i < fullText.length; i += size) {
+          chunks.push(fullText.slice(i, i + size));
+        }
+        state.activeChunks = chunks;
+
+        function tick() {
+          if (!state.streaming) return;
+          if (state.activeChunks.length === 0) {
+            assistantEl.setAttribute('data-complete', 'true');
+            stopStreaming();
+            return;
+          }
+          assistantEl.textContent += state.activeChunks.shift();
+          state.timer = setTimeout(tick, chunkMs);
+        }
+        state.timer = setTimeout(tick, chunkMs);
+      }
+
+      function appendExchange(prompt) {
+        if (state.sends >= maxSends) {
+          showQuotaWall();
+          return;
+        }
+        if (state.mode === 'cooldown' && !state.cooldownOnce) {
+          state.cooldownOnce = true;
+          cooldownBannerEl.textContent = 'Rate limit reached. Please try again in 1 seconds.';
+          cooldownBannerEl.classList.remove('hidden');
+          setTimeout(function () {
+            cooldownBannerEl.classList.add('hidden');
+          }, 1000);
+          return;
+        }
+
+        state.sends += 1;
+        state.lastPrompt = prompt;
+
+        var exchange = document.createElement('div');
+        exchange.className = 'exchange';
+
+        var userEl = document.createElement('div');
+        userEl.className = 'user-message';
+        userEl.textContent = prompt;
+
+        var assistantEl = document.createElement('div');
+        if (state.mode === 'selector_break') {
+          assistantEl.className = 'broken-reply';
+        } else {
+          assistantEl.className = 'assistant-message';
+          assistantEl.setAttribute('data-message-author-role', 'assistant');
+        }
+
+        var actionsEl = document.createElement('div');
+        actionsEl.className = 'actions';
+
+        var regenBtn = document.createElement('button');
+        regenBtn.type = 'button';
+        regenBtn.setAttribute('aria-label', 'Regenerate');
+        regenBtn.textContent = 'Regenerate';
+        regenBtn.addEventListener('click', function () {
+          state.regenerations += 1;
+          errorBannerEl.classList.add('hidden');
+          errorBannerEl.textContent = '';
+          streamInto(assistantEl, buildSummaryText(prompt, 'regen-' + state.regenerations));
+        });
+
+        var copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.setAttribute('aria-label', 'Copy response');
+        copyBtn.textContent = 'Copy';
+        copyBtn.addEventListener('click', function () {
+          state.copiedText = assistantEl.textContent;
+          copyBtn.setAttribute('data-copied', 'true');
+          copyBtn.textContent = 'Copied';
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(assistantEl.textContent).catch(function () {});
+          }
+        });
+
+        actionsEl.appendChild(regenBtn);
+        actionsEl.appendChild(copyBtn);
+        exchange.appendChild(userEl);
+        exchange.appendChild(assistantEl);
+        exchange.appendChild(actionsEl);
+        messagesEl.appendChild(exchange);
+
+        if (state.mode === 'network_error' && !state.networkErroredOnce) {
+          state.networkErroredOnce = true;
+          errorBannerEl.textContent = 'Network error in body stream.';
+          errorBannerEl.classList.remove('hidden');
+          return;
+        }
+
+        if (state.mode === 'bad_first_reply' && state.sends === 1) {
+          // Phase 4: the first answer breaks the delimited contract so the
+          // summarizer has to send a corrective retry in the same chat.
+          streamInto(
+            assistantEl,
+            'As an AI language model, I cannot reproduce or summarize copyrighted chapter text.'
+          );
+          return;
+        }
+        streamInto(assistantEl, buildSummaryText(prompt, 'v' + state.sends));
+      }
+
+      sendBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        enforceInputMode();
+        var prompt = (inputEl.value || '').trim();
+        if (!prompt && state.attachmentText) {
+          prompt = state.attachmentText.trim();
+          state.attachmentText = '';
+          attachmentChipEl.classList.add('hidden');
+          attachmentChipEl.textContent = '';
+        }
+        if (!prompt) return;
+        inputEl.value = '';
+        appendExchange(prompt);
+      });
+
+      function bindInputListeners(el) {
+        el.addEventListener('input', enforceInputMode);
+        el.addEventListener('paste', function () {
+          setTimeout(enforceInputMode, 0);
+        });
+        el.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' && !ev.shiftKey) {
+            ev.preventDefault();
+            sendBtn.click();
+          }
+        });
+      }
+
+      stopBtn.addEventListener('click', function () {
+        stopStreaming();
+      });
+
+      newChatLink.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        stopStreaming();
+        messagesEl.innerHTML = '';
+        inputEl.value = '';
+        state.attachmentText = '';
+        attachmentChipEl.classList.add('hidden');
+        errorBannerEl.classList.add('hidden');
+        cooldownBannerEl.classList.add('hidden');
+      });
+
+      applyMode();
+      bindInputListeners(inputEl);
+      window.__fakeChat = state;
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "NovelSummary",
+  "version": "1.0.0",
+  "identifier": "com.novelsummary.app",
+  "build": {
+    "beforeDevCommand": "pnpm --dir frontend dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "pnpm --dir frontend build",
+    "frontendDist": "../frontend/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "NovelSummary",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "maximized": true,
+        "zoomHotkeysEnabled": false,
+        "visible": false
+      },
+      {
+        "label": "splashscreen",
+        "title": "NovelSummary",
+        "url": "splashscreen.html",
+        "width": 460,
+        "height": 320,
+        "decorations": false,
+        "resizable": false,
+        "center": true,
+        "alwaysOnTop": true,
+        "transparent": true,
+        "shadow": true,
+        "visible": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "@lowkeygud",
+    "resources": [
+      "resources/sidecar/**/*"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./installer-hooks.nsh",
+        "compression": "zlib"
+      }
+    },
+    "externalBin": ["binaries/novel-summary-sidecar"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3RjAxMzU1RDVDRTI2RjcKUldTYm1qV0hMUmM0dUZ6R05mNG9wQ2V0aHR4WllhV3NYN1FpYmRndnpqWGh6YlZocnZtdlY1M1QK",
+      "endpoints": [
+        "https://github.com/lowkeygud/novel-summary/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

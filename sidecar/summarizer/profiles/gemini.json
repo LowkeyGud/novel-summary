@@ -1,0 +1,58 @@
+{
+  "id": "gemini",
+  "name": "Google Gemini",
+  "url": "https://gemini.google.com/app",
+  "note": "May need selector updates \u2014 requires Google sign-in in the automation window. Verify selectors with the Doctor after any site redesign.",
+  "may_need_selector_updates": true,
+  "profile_dir": "gemini",
+  "builtin": true,
+  "verified": false,
+  "input_strategy": "auto",
+  "send_strategy": "auto",
+  "completion_strategy": "auto",
+  "extraction_strategy": "copy_then_dom",
+  "new_chat_strategy": "auto",
+  "new_chat_every_n": 10,
+  "selectors": {
+    "input": "rich-textarea .ql-editor[contenteditable='true'], div.ql-editor[contenteditable='true'], [role='textbox'], textarea, [contenteditable='true']",
+    "send_button": "button[aria-label='Send message'], button[aria-label='Send'], button.send-button, role=button[name='Send message']",
+    "response_container": "model-response message-content, model-response, .model-response-text, message-content",
+    "stop_button": "button[aria-label='Stop response'], button[aria-label*='Stop']",
+    "completion_indicator": "button[aria-label='Copy'], copy-button button, button[aria-label*='Copy']",
+    "new_chat_button": "button[aria-label*='New chat'], a[href='/app'], [data-test-id='new-chat-button']",
+    "login_indicator": "a[aria-label*='Google Account'], button[aria-label*='Google Account']",
+    "regenerate_button": "button[aria-label*='Regenerate'], button[aria-label*='Try again']",
+    "quota_indicator": "",
+    "error_banner": "[role='alert']",
+    "attachment_indicator": "[class*='attachment'], [class*='file-chip']",
+    "message_container": "model-response, message-content, .model-response-text"
+  },
+  "login_detect": {
+    "selectors": [
+      "a:has-text('Sign in')",
+      "button:has-text('Sign in')"
+    ],
+    "text_markers": [
+      "sign in to continue"
+    ],
+    "logged_in_selectors": [
+      "a[aria-label*='Google Account']",
+      "button[aria-label*='Google Account']"
+    ]
+  },
+  "captcha_detect": {
+    "selectors": [],
+    "text_markers": [
+      "unusual traffic",
+      "verify you are human"
+    ]
+  },
+  "timing": {
+    "min_interval_seconds": 25,
+    "cooldown_calls": 8,
+    "cooldown_seconds": 180,
+    "daily_quota": 0,
+    "response_stability_polls": 3,
+    "stall_grace_seconds": 45
+  }
+}

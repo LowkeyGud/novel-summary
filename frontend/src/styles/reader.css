@@ -1,0 +1,2642 @@
+/*
+ * reader.css — the v3 reader shell + panes + features.
+ *
+ * Structure: shell chrome (toolbar/status bars/drawers/popovers) then the
+ * pane internals (typography, themes, pagination, highlights, selection
+ * menu). Theme classes on .reader-shell set the pane paper colors; the app
+ * chrome around the reader stays on the app theme.
+ */
+
+/* ------------------------------------------------------------------ shell */
+
+.reader-shell {
+  display: flex;
+  flex-direction: column;
+  /* Docked panel width comes in via inline flex-basis (persisted, drag-
+     resizable); fullscreen takes the whole window. */
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  outline: none;
+  background: var(--color-bg, var(--color-surface));
+  color: var(--color-text);
+  border-left: 1px solid var(--color-border);
+  /* The toolbar adapts to the DOCK width, not the window: container
+     queries measure the reader shell itself. */
+  container-type: inline-size;
+  container-name: reader;
+  /* Room kept below the text for the next-chapter pill / TTS row. */
+  --reader-bottom-gutter: 76px;
+}
+
+.reader-shell--fullscreen {
+  flex: 1 1 auto;
+  border-left: none;
+}
+
+/* The floating (fullscreen) toolbar overlays the panes: reserve its height
+   plus the pane padding so the first chapter lines are never clipped. */
+.reader-shell--floating-toolbar {
+  padding-top: calc(44px + var(--reader-pane-padding, 28px));
+}
+
+/* The fullscreened shell must cover the whole screen — the UA default for
+   :fullscreen leaves the element at its layout size, which showed as black
+   bands around the reader. */
+.reader-shell:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  background: var(--pane-bg, var(--color-bg));
+}
+
+/* Left-edge drag handle (same pattern as the old reader panel). */
+.reader-shell__resize {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 60;
+}
+
+.reader-shell__resize:hover,
+.reader-shell--resizing .reader-shell__resize {
+  background: var(--pane-accent, var(--color-accent));
+}
+
+.reader-shell--fullscreen {
+  background: var(--pane-bg, var(--color-bg));
+}
+
+/* Clickable scrim behind unpinned drawers and the settings panel. */
+.reader-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 44;
+  background: var(--overlay-scrim);
+  animation: reader-scrim-in 120ms ease-out;
+}
+
+@keyframes reader-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/*
+ * Pane paper themes — explicit, self-contained "--pane-*" values.
+ *
+ * These used to alias `--surface-0` / `--text-primary` / `--accent` from the
+ * DOCUMENT theme, so choosing Dark paper in the reader repainted the whole app
+ * and the pane could never look different from the shell. The reader theme is
+ * now independent: the hexes mirror `PANE_THEME_COLORS` in `readerSettings.ts`
+ * (which the WCAG badge evaluates), so what the badge says is what renders.
+ */
+.reader-shell--dark,
+.reader-shell[data-reader-theme='dark'] {
+  color-scheme: dark;
+  --pane-bg: #16141c;
+  --pane-surface: #1f1c28;
+  --pane-text: #e8e4f0;
+  --pane-text-muted: #a6a0b8;
+  --pane-muted: var(--pane-text-muted);
+  --pane-accent: #a9b6ff;
+  --pane-mark-bg: rgba(169, 182, 255, 0.24);
+  --pane-border: #2f2a3c;
+}
+
+.reader-shell--sepia,
+.reader-shell[data-reader-theme='sepia'] {
+  color-scheme: light;
+  --pane-bg: #f4ecd8;
+  --pane-surface: #fdfaf2;
+  --pane-text: #32281a;
+  --pane-text-muted: #6f5f45;
+  --pane-muted: var(--pane-text-muted);
+  --pane-accent: #8a5a2b;
+  --pane-mark-bg: rgba(138, 90, 43, 0.18);
+  --pane-border: #ddd0b4;
+}
+
+.reader-shell--light,
+.reader-shell[data-reader-theme='light'] {
+  color-scheme: light;
+  --pane-bg: #fbf9f4;
+  --pane-surface: #ffffff;
+  --pane-text: #201c16;
+  --pane-text-muted: #6a6157;
+  --pane-muted: var(--pane-text-muted);
+  --pane-accent: #8a5a2b;
+  --pane-mark-bg: rgba(138, 90, 43, 0.18);
+  --pane-border: #e5dfd4;
+}
+
+/* `--pane-bg` / `--pane-text` / `--pane-accent` are written inline from
+   the user's custom colors; derive the rest from them. */
+.reader-shell--custom,
+.reader-shell[data-reader-theme='custom'] {
+  --pane-bg: var(--custom-bg, #f7f1e8);
+  --pane-surface: var(--pane-bg);
+  --pane-text: var(--custom-text, #2b2418);
+  --pane-text-muted: color-mix(in srgb, var(--pane-text) 62%, var(--pane-bg));
+  --pane-muted: var(--pane-text-muted);
+  --pane-accent: var(--custom-accent, #8a5a2b);
+  --pane-mark-bg: color-mix(in srgb, var(--pane-accent) 20%, transparent);
+  --pane-border: color-mix(in srgb, var(--pane-text) 16%, var(--pane-bg));
+}
+
+/* Reader focus rings follow the paper, not the app accent. */
+.reader-shell :focus-visible {
+  outline-color: var(--pane-accent, var(--color-accent));
+}
+
+/* ---------------------------------------------------------------- toolbar */
+
+.reader-toolbar-v3__host {
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--pane-border, var(--color-border));
+  background: var(--pane-bg, var(--color-surface));
+}
+
+.reader-toolbar-v3__host--bottom {
+  border-bottom: none;
+  border-top: 1px solid var(--pane-border, var(--color-border));
+  order: 2;
+}
+
+.reader-toolbar-v3__host--float {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  box-shadow: 0 4px 16px var(--border-strong);
+}
+
+/* One row, always: the groups shrink and the chapter title ellipsizes
+   instead of wrapping into a second 44px bar. */
+.reader-toolbar-v3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  height: 44px;
+  padding: 0 8px;
+  color: var(--pane-text, var(--color-text));
+  min-width: 0;
+  overflow: hidden;
+}
+
+.reader-toolbar-v3__group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.reader-toolbar-v3__group--center {
+  flex: 0 1 auto;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.reader-toolbar-v3__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.reader-toolbar-v3__btn:hover:not(:disabled) {
+  background: var(--pane-mark-bg);
+  border-color: var(--pane-border);
+}
+
+.reader-toolbar-v3__btn:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-toolbar-v3__btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Toggled controls (TOC, settings, annotations, TTS, fullscreen). */
+.reader-toolbar-v3__btn--active,
+.reader-toolbar-v3__btn--tts {
+  background: var(--pane-mark-bg);
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+}
+
+.reader-toolbar-v3__chapter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 210px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  flex: 0 1 auto;
+}
+
+.reader-toolbar-v3__chapter:hover {
+  background: var(--pane-mark-bg);
+}
+
+.reader-toolbar-v3__chapter:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-toolbar-v3__chapter-icon,
+.reader-toolbar-v3__chapter-caret {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.reader-toolbar-v3__chapter-index {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--pane-accent);
+  font-weight: 600;
+}
+
+.reader-toolbar-v3__chapter-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-toolbar-v3__mode {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.reader-toolbar-v3__mode:hover {
+  background: var(--pane-mark-bg);
+}
+
+.reader-toolbar-v3__mode:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-toolbar-v3__mode--active {
+  background: var(--pane-mark-bg);
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+  font-weight: 600;
+}
+
+/* Overflow menu (Radix). */
+.reader-toolbar-v3__menu {
+  min-width: 230px;
+  padding: 5px;
+  border: 1px solid var(--pane-border);
+  border-radius: 9px;
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  box-shadow: var(--shadow-3);
+  z-index: 90;
+}
+
+.reader-toolbar-v3__menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+
+.reader-toolbar-v3__menu-item[data-highlighted],
+.reader-toolbar-v3__menu-item:focus-visible {
+  background: var(--pane-mark-bg);
+  color: var(--pane-accent);
+}
+
+.reader-toolbar-v3__menu-item[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.reader-toolbar-v3__menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--pane-border);
+}
+
+/* Narrow docks (down to 340px): hide the chapter title and tighten the
+   controls, but keep the whole bar on ONE row. */
+@container reader (max-width: 560px) {
+  .reader-toolbar-v3__chapter-title {
+    display: none;
+  }
+}
+
+@container reader (max-width: 430px) {
+  .reader-toolbar-v3 {
+    gap: 2px;
+    padding: 0 5px;
+  }
+
+  .reader-toolbar-v3__group {
+    gap: 2px;
+  }
+
+  .reader-toolbar-v3__btn {
+    min-width: 24px;
+    height: 26px;
+    padding: 0 3px;
+  }
+
+  .reader-toolbar-v3__chapter {
+    height: 26px;
+    padding: 0 5px;
+    gap: 3px;
+    max-width: 96px;
+  }
+
+  .reader-toolbar-v3__mode {
+    height: 26px;
+    padding: 0 6px;
+    font-size: 11.5px;
+  }
+
+  .reader-toolbar-v3__chapter-index {
+    font-size: 11.5px;
+  }
+}
+
+/* ------------------------------------------------------------------ panes */
+
+.reader-shell__panes {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  gap: 0;
+}
+
+/* The reading area itself: split ratios (and the divider drag) are relative
+   to this box, so a pushed TOC never skews them. */
+.reader-shell__panes-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.reader-shell__panes-body .reader-zoom-chip {
+  top: 10px;
+  right: 12px;
+  bottom: auto;
+  z-index: 75;
+}
+
+.reader-shell__pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+.reader-shell__pane:focus-within {
+  outline: 1px solid var(--pane-accent);
+  outline-offset: -1px;
+}
+
+/* Active pane in Split mode — a subtle accent edge on the paper. */
+.reader-shell__pane--active {
+  box-shadow: inset 0 2px 0 var(--reader-active-pane-accent, var(--pane-accent));
+}
+
+.reader-shell__panes--split .reader-shell__pane {
+  flex: 0 0 auto;
+}
+
+.reader-shell__divider:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-shell__divider {
+  flex: 0 0 6px;
+  cursor: col-resize;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--pane-border, var(--color-border)),
+    transparent
+  );
+  background-size: 6px 100%;
+}
+
+.reader-shell__divider:hover {
+  background: var(--pane-accent);
+}
+
+/* ------------------------------------------------------------------ pane */
+
+.reader-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--pane-bg, var(--color-bg));
+  color: var(--pane-text, var(--color-text));
+  font-family: var(--reader-font-family, Georgia, serif);
+}
+
+.reader-pane__scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  /* Text never ends underneath the next-chapter pill / TTS row. */
+  padding-bottom: var(--reader-bottom-gutter, 76px);
+}
+
+.reader-pane__scroller--paged {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.reader-pane__scroller--paged::-webkit-scrollbar {
+  display: none;
+}
+
+.reader__body {
+  /* The app-wide .reader__body rule is display:flex — multicol ignores flex
+     containers, so the pane body is plain block flow. */
+  display: block;
+  max-width: var(--reader-max-width, 760px);
+  margin: 0 auto;
+  padding: var(--reader-pane-padding, 28px);
+  font-size: var(--reader-font-size, 17px);
+  line-height: var(--reader-line-height, 1.7);
+  /* ReaderView writes these three; they used to be set but never consumed,
+     so alignment/hyphenation/paragraph spacing appeared to do nothing. */
+  text-align: var(--reader-text-align, left);
+  hyphens: var(--reader-hyphens, auto);
+}
+
+/* The pane owns its ink: the app-wide .reader__body rule paints the app
+   theme's text color, which washes the pane paper out (dark text on light
+   paper is the point of the reading themes). */
+.reader-shell .reader__body,
+.reader-shell .reader__body p,
+.reader-shell .reader__body li,
+.reader-shell .reader__body td,
+.reader-shell .reader__body th {
+  color: var(--pane-text, var(--color-text));
+}
+
+.reader-shell .reader__body h3,
+.reader-shell .reader__body h4,
+.reader-shell .reader__body h5,
+.reader-shell .reader__body h6,
+.reader-shell .reader__body strong {
+  color: var(--pane-text, var(--color-text));
+}
+
+.reader-shell .reader__body a {
+  color: var(--pane-accent, var(--color-accent));
+}
+
+.reader-pane__scroller--paged .reader__body {
+  /* Paginated mode: horizontal columns (column width set inline from a
+     live pane measurement), one pane-height per page. */
+  max-width: none;
+  column-fill: auto;
+  height: 100%;
+}
+
+.reader__body p {
+  margin: 0 0 var(--reader-paragraph-spacing, 0.95em);
+  text-align: inherit;
+}
+
+.reader__rich h3,
+.reader__rich h4,
+.reader__rich h5,
+.reader__rich h6 {
+  margin: 1.3em 0 0.5em;
+  line-height: 1.3;
+  color: var(--pane-text);
+  word-spacing: normal;
+}
+
+.reader__rich h3 { font-size: 1.3em; }
+.reader__rich h4 { font-size: 1.12em; }
+.reader__rich h5,
+.reader__rich h6 { font-size: 1em; }
+
+.reader__rich ul,
+.reader__rich ol {
+  margin: 0 0 1em;
+  padding-left: 1.6em;
+}
+
+.reader__rich li { margin: 0.3em 0; }
+.reader__rich strong { font-weight: 700; }
+.reader__rich blockquote {
+  margin: 0.8em 0;
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 3px solid var(--pane-accent);
+  color: var(--pane-muted);
+}
+.reader__rich code {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--pane-mark-bg);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+.reader__rich table {
+  border-collapse: collapse;
+  margin: 0.8em 0;
+  width: 100%;
+}
+.reader__rich th,
+.reader__rich td {
+  border: 1px solid var(--pane-border);
+  padding: 0.35em 0.6em;
+  text-align: left;
+}
+
+.reader-pane__loading,
+.reader-pane__empty,
+.reader-pane__error {
+  padding: 2em 1em;
+  text-align: center;
+  color: var(--pane-muted);
+  font-size: 0.95em;
+}
+
+.reader-pane__error { color: var(--danger-fg); }
+
+/* ------------------------------------------------ highlights + TTS marks */
+
+.reader-pane mark.hl {
+  background: var(--pane-mark-bg);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0.05em 0;
+}
+
+.reader-pane mark.hl--yellow { background: color-mix(in srgb, var(--warning-bg) 75%, transparent); }
+.reader-pane mark.hl--green { background: color-mix(in srgb, var(--success-bg) 75%, transparent); }
+.reader-pane mark.hl--blue { background: color-mix(in srgb, var(--info-bg) 75%, transparent); }
+.reader-pane mark.hl--pink { background: color-mix(in srgb, var(--danger-bg) 75%, transparent); }
+.reader-pane mark.hl--purple { background: color-mix(in srgb, var(--chart-5) 32%, transparent); }
+
+.reader-pane mark.hl--note {
+  border-bottom: 2px dotted var(--pane-accent);
+}
+
+.reader-pane mark.tts-sentence {
+  background: var(--pane-mark-bg);
+  outline: 1px solid var(--pane-accent);
+  border-radius: 4px;
+}
+
+/* --------------------------------------------------- pager + next-float */
+
+.reader-pane__pager {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 6px;
+  border-top: 1px solid var(--pane-border);
+  background: var(--pane-bg);
+}
+
+.reader-pane__pager-btn {
+  width: 30px;
+  height: 26px;
+  border: 1px solid var(--pane-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.reader-pane__pager-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.reader-pane__page-indicator {
+  font-size: 12px;
+  color: var(--pane-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The button carries the pill: the wrapper is only a positioner, so the
+   whole visible pill is one click target (no dead padding). */
+.reader-pane__next-float {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  z-index: 6;
+  display: flex;
+}
+
+.reader-pane__next-btn {
+  padding: 8px 14px;
+  border: 1px solid var(--pane-accent);
+  border-radius: 999px;
+  background: var(--pane-surface);
+  color: var(--pane-accent);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: var(--shadow-1);
+}
+
+.reader-pane__next-btn:hover,
+.reader-pane__next-btn:focus-visible {
+  background: var(--pane-accent);
+  color: var(--pane-bg);
+}
+
+.reader-pane__next-btn:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------ selection menu */
+
+.reader-selection-menu {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 6px;
+  border: 1px solid var(--pane-border);
+  border-radius: 9px;
+  background: var(--pane-bg);
+  color: var(--pane-text);
+  box-shadow: var(--shadow-2);
+  /* JS keeps `left`/`top` relative to the pane; the transform centres the
+     menu on the selection and flips it above/below the selected text. */
+  transform: translate(-50%, -100%);
+}
+
+.reader-selection-menu[data-placement='below'] {
+  transform: translate(-50%, 0);
+}
+
+.reader-selection-menu__swatches {
+  display: flex;
+  gap: 6px;
+  padding: 2px 4px 5px;
+}
+
+.reader-selection-menu__swatches .reader-selection-menu__color {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--pane-border);
+  cursor: pointer;
+  padding: 0;
+}
+
+.reader-selection-menu__color:hover {
+  transform: scale(1.12);
+}
+
+.reader-selection-menu__color:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 2px;
+}
+
+.reader-selection-menu__divider {
+  height: 1px;
+  margin: 3px 2px;
+  background: var(--pane-border);
+}
+
+.reader-selection-menu__action {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.reader-selection-menu__action:hover {
+  background: var(--pane-mark-bg);
+}
+
+/* -------------------------------------------------------- note editor */
+
+.reader-note-editor {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 47;
+  width: min(420px, 90%);
+  padding: 10px;
+  border: 1px solid var(--pane-border);
+  border-radius: 10px;
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  box-shadow: var(--shadow-3);
+}
+
+.reader-note-editor__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.reader-note-editor__close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.reader-note-editor textarea {
+  width: 100%;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.reader-note-editor__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+/* ------------------------------------------------------------ status bar */
+
+.reader-statusbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--pane-border);
+  font-size: 12px;
+  color: var(--pane-muted);
+  background: var(--pane-bg);
+  min-height: 26px;
+  overflow: hidden;
+}
+
+.reader-statusbar__cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-statusbar__cell--left {
+  flex: 0 1 auto;
+  justify-content: flex-start;
+}
+
+.reader-statusbar__cell--center {
+  flex: 1 1 auto;
+  justify-content: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.reader-statusbar__cell--right {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
+.reader-statusbar__chapter {
+  min-width: 0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pane-text);
+}
+
+.reader-statusbar__percent {
+  flex: 0 0 auto;
+  color: var(--pane-text);
+  font-weight: 600;
+}
+
+.reader-statusbar__autoscroll {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reader-statusbar__speed {
+  flex: 0 0 auto;
+  color: var(--pane-accent);
+}
+
+.reader-statusbar__keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--pane-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.reader-statusbar__keys:hover,
+.reader-statusbar__keys:focus-visible {
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+  outline: none;
+}
+
+@container reader (max-width: 430px) {
+  .reader-statusbar {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+
+  .reader-statusbar__chapter {
+    max-width: 130px;
+  }
+}
+
+/* ------------------------------------------------------------- TTS bar */
+
+/* An in-flow row between the panes and the status bar: it can never
+   overlap the pager, the next-chapter pill or the zoom chip. */
+.reader-ttsbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--pane-border);
+  background: var(--pane-bg);
+}
+
+.reader-ttsbar__sentence {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--pane-text);
+  min-width: 0;
+}
+
+.reader-ttsbar__sleep {
+  border: 1px solid var(--pane-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+/* ------------------------------------------------------- settings panel */
+
+/* Compact, tokenised Reader buttons (settings rows, TTS embed). These used
+   to be undefined `.reader-btn` / `.reader-btn--ghost` classes, so those
+   controls rendered as browser-default buttons inside the paper theme. */
+.reader-btn {
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.reader-btn:hover:not(:disabled) {
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+}
+
+.reader-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.reader-btn--ghost:hover:not(:disabled) {
+  background: var(--pane-mark-bg);
+  color: var(--pane-accent);
+}
+
+.reader-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.reader-settings-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(400px, 100%);
+  border-left: 1px solid var(--pane-border);
+  background: var(--pane-bg);
+  color: var(--pane-text);
+  box-shadow: var(--shadow-3);
+}
+
+.reader-settings-panel__head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--pane-border);
+}
+
+.reader-settings-panel__title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.reader-settings-panel__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader-settings-panel__profiles {
+  flex: 0 1 132px;
+  min-width: 0;
+  max-width: 150px;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 6px;
+}
+
+.reader-settings-panel__icon-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pane-text);
+  cursor: pointer;
+}
+
+.reader-settings-panel__icon-btn:hover {
+  background: var(--pane-mark-bg);
+  color: var(--pane-accent);
+}
+
+.reader-settings-panel__icon-btn:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-settings-panel__profile-save {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.reader-settings-panel__profile-save input[type='text'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 8px;
+}
+
+.reader-settings-panel__profile-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger-fg);
+}
+
+.reader-settings-panel__search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border: 1px solid var(--pane-border);
+  border-radius: 8px;
+  background: var(--pane-surface);
+  padding: 0 8px;
+}
+
+.reader-settings-panel__search-icon {
+  flex: 0 0 auto;
+  color: var(--pane-muted);
+}
+
+.reader-settings-panel__search {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 5px 0;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.reader-settings-panel__search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.reader-settings-panel__clear-search {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pane-muted);
+  cursor: pointer;
+}
+
+.reader-settings-panel__clear-search:hover {
+  background: var(--pane-mark-bg);
+  color: var(--pane-accent);
+}
+
+/* Segmented 5-tab strip: one row, never wraps. */
+.reader-settings-panel__tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--pane-border);
+  border-radius: 9px;
+}
+
+.reader-settings-panel__tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--pane-muted);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 5px 4px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.reader-settings-panel__tab svg {
+  flex: 0 0 auto;
+}
+
+.reader-settings-panel__tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader-settings-panel__tab--active {
+  background: var(--pane-mark-bg);
+  color: var(--pane-accent);
+  font-weight: 600;
+}
+
+.reader-settings-panel__tab:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: -1px;
+}
+
+/* Narrow dock: icons only, labels drop out instead of wrapping. */
+@container reader (max-width: 430px) {
+  .reader-settings-panel__tab-label {
+    display: none;
+  }
+}
+
+.reader-settings-panel__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 14px 20px;
+  outline: none;
+}
+
+.reader-settings__section {
+  padding: 2px 0 8px;
+}
+
+.reader-settings__section + .reader-settings__section {
+  border-top: 1px solid var(--pane-border);
+  padding-top: 8px;
+}
+
+.reader-settings__section-title {
+  margin: 6px 0 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pane-muted);
+}
+
+/* Label beside control, but both shrink: a range never squeezes the label
+   and a long voice name never forces a horizontal scrollbar. */
+.reader-settings-panel .reader-settings__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 7px 0;
+}
+
+.reader-settings-panel .reader-settings__row--wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.reader-settings-panel .reader-settings__row--wide .reader-settings__control {
+  justify-content: flex-start;
+}
+
+.reader-settings-panel .reader-settings__label-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reader-settings-panel .reader-settings__label {
+  flex: 0 1 auto;
+  font-size: 13px;
+  color: var(--pane-text);
+}
+
+.reader-settings-panel .reader-settings__hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--pane-muted);
+}
+
+.reader-settings-panel .reader-settings__control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reader-settings-panel .reader-settings__control-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reader-settings-panel .reader-settings__value {
+  flex: 0 0 auto;
+  min-width: 44px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--pane-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Very narrow dock: controls stack under their labels. */
+@container reader (max-width: 360px) {
+  .reader-settings-panel .reader-settings__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reader-settings-panel .reader-settings__control {
+    justify-content: flex-start;
+  }
+}
+
+/* --- themed native controls (no OS-white widgets in Dark/Sepia/Custom) --- */
+
+.reader-settings-panel input[type='range'],
+.reader-settings__range {
+  width: min(140px, 100%);
+  min-width: 0;
+  accent-color: var(--pane-accent);
+  background: transparent;
+}
+
+.reader-settings-panel input[type='checkbox'],
+.reader-settings__checkbox {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--pane-accent);
+}
+
+.reader-settings-panel input[type='text'],
+.reader-settings-panel input[type='search']:not(.reader-settings-panel__search),
+.reader-settings-panel textarea,
+.reader-settings__select,
+.reader-settings__textarea {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 4px 8px;
+}
+
+.reader-settings__select {
+  flex: 1 1 auto;
+  width: 100%;
+  cursor: pointer;
+}
+
+.reader-settings__textarea {
+  width: 100%;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.reader-settings-panel input:focus-visible,
+.reader-settings-panel select:focus-visible,
+.reader-settings-panel textarea:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-settings__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.reader-settings__choice {
+  border: 1px solid var(--pane-border);
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.reader-settings__choice--active {
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+  background: var(--pane-mark-bg);
+  font-weight: 600;
+}
+
+.reader-settings__choice:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-settings__custom-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.reader-settings__custom-color-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.reader-settings__color-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--pane-muted);
+}
+
+.reader-settings__color-label input[type='color'] {
+  width: 42px;
+  height: 28px;
+  border: 1px solid var(--pane-border);
+  border-radius: 6px;
+  background: var(--pane-surface);
+  cursor: pointer;
+  padding: 2px;
+}
+
+.reader-settings__danger {
+  border: 1px solid var(--danger-border, var(--pane-border));
+  border-radius: 7px;
+  background: transparent;
+  color: var(--danger-fg);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.reader-settings__danger:hover {
+  background: var(--danger-bg);
+}
+
+/* --- keyboard bindings --- */
+
+.reader-settings__keys-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 10px;
+}
+
+.reader-settings__keys-toolbar .reader-settings-panel__search {
+  flex: 1 1 auto;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: var(--pane-surface);
+  padding: 4px 8px;
+}
+
+.reader-settings__key-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
+.reader-settings__key-btn:hover:not(:disabled) {
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+}
+
+.reader-settings__key-btn--primary {
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+  background: var(--pane-mark-bg);
+}
+
+.reader-settings__key-btn--subtle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--pane-muted);
+}
+
+.reader-settings__key-btn--unset {
+  color: var(--pane-muted);
+  border-style: dashed;
+}
+
+.reader-settings__key-btn:focus-visible,
+.reader-settings__key-input:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 1px;
+}
+
+.reader-settings__keycaps {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.reader-settings__keycap {
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--pane-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--pane-bg);
+  color: var(--pane-text);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.reader-settings__key-input {
+  width: 120px;
+  border: 1px dashed var(--pane-accent);
+  border-radius: 6px;
+  background: var(--pane-mark-bg);
+  color: var(--pane-accent);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 3px 6px;
+}
+
+.reader-settings__keys-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
+}
+
+/* --- settings search --- */
+
+.reader-settings__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 18px 0;
+  font-size: 13px;
+  color: var(--pane-muted);
+}
+
+.reader-settings__empty p {
+  margin: 0;
+}
+
+/* --- Advanced disclosure --- */
+
+.reader-settings__details {
+  margin-top: 10px;
+  border: 1px solid var(--pane-border);
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+
+.reader-settings__details-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--pane-muted);
+  list-style-position: inside;
+}
+
+.reader-settings__details-summary:focus-visible {
+  outline: 2px solid var(--pane-accent);
+  outline-offset: 2px;
+}
+
+/* Offline voice packs (local neural TTS) */
+.reader-settings__packs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.reader-settings__pack {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.reader-settings__pack-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader-settings__pack-meta {
+  color: var(--pane-muted);
+  font-size: 11.5px;
+}
+
+.reader-settings__pack-note {
+  font-size: 11.5px;
+  color: var(--pane-muted);
+}
+/* ------------------------------------------------------ annotations drawer */
+
+/* An in-reader surface: anchored inside the reader shell in dock mode
+   (never a window-wide fixed panel). */
+.reader-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 55;
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--pane-border);
+  background: var(--pane-bg);
+  color: var(--pane-text);
+  box-shadow: -12px 0 32px var(--border-strong);
+}
+
+.reader-drawer__head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--pane-border);
+  min-width: 0;
+}
+
+.reader-drawer__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reader-drawer__title {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+}
+
+.reader-drawer__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.reader-drawer__filters-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.reader-drawer__filters {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.reader-drawer__filter {
+  border: 1px solid var(--pane-border);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.reader-drawer__filter--active {
+  border-color: var(--pane-accent);
+  color: var(--pane-accent);
+  background: var(--pane-mark-bg);
+}
+
+.reader-drawer__filters-row .reader-drawer__tags-filter {
+  flex: 0 0 auto;
+  border-left: 1px solid var(--pane-border);
+  padding-left: 6px;
+}
+
+.reader-drawer__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.reader-drawer__close:hover,
+.reader-drawer__close:focus-visible {
+  background: var(--pane-mark-bg);
+  color: var(--pane-accent);
+  outline: none;
+}
+
+.reader-drawer__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  scrollbar-width: thin;
+}
+
+.reader-drawer__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.reader-drawer__chapter h3 {
+  font-size: 12.5px;
+  margin: 12px 0 6px;
+  color: var(--pane-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.reader-annotation {
+  border: 1px solid var(--pane-border);
+  border-radius: 9px;
+  padding: 8px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.reader-annotation--highlight {
+  border-left: 3px solid var(--pane-accent);
+}
+
+.reader-annotation__goto {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px;
+  min-width: 0;
+}
+
+.reader-annotation__goto:hover { color: var(--pane-accent); }
+
+.reader-annotation__kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--pane-muted);
+}
+
+.reader-annotation__swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--pane-border);
+}
+
+.reader-annotation__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.reader-annotation__bookmark-title {
+  display: block;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-annotation__bookmark-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--pane-muted);
+}
+
+.reader-annotation__mode {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--pane-muted);
+  border: 1px solid var(--pane-border);
+  padding: 0 6px;
+  border-radius: 999px;
+}
+
+.reader-annotation__note p {
+  margin: 6px 0 2px;
+  font-size: 12.5px;
+  color: var(--pane-muted);
+}
+
+.reader-annotation__note textarea {
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid var(--pane-border);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px;
+}
+
+/* Compact Markdown inside note cards (headings, lists, quotes, code). */
+.reader-annotation__note-content {
+  font-size: 12.5px;
+  color: var(--pane-text);
+  overflow-wrap: anywhere;
+}
+
+.reader-annotation__note-content > :first-child { margin-top: 6px; }
+.reader-annotation__note-content > :last-child { margin-bottom: 0; }
+
+.reader-annotation__note-content p,
+.reader-annotation__note-content li {
+  margin: 4px 0;
+  line-height: 1.45;
+}
+
+.reader-annotation__note-content h1,
+.reader-annotation__note-content h2,
+.reader-annotation__note-content h3,
+.reader-annotation__note-content h4 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.reader-annotation__note-content ul,
+.reader-annotation__note-content ol {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.reader-annotation__note-content blockquote {
+  margin: 6px 0;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--pane-border);
+  color: var(--pane-muted);
+}
+
+.reader-annotation__note-content code {
+  font-family: var(--reader-font-family, monospace);
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--pane-mark-bg);
+}
+
+.reader-annotation__note-content pre {
+  margin: 6px 0;
+  padding: 6px 8px;
+  overflow-x: auto;
+  border: 1px solid var(--pane-border);
+  border-radius: 6px;
+}
+
+.reader-annotation__note-content a {
+  color: var(--pane-accent);
+}
+
+.reader-annotation__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.reader-annotation__recolor { display: flex; gap: 4px; }
+
+.reader-annotation__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--pane-border);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.reader-annotation__action--danger:hover {
+  color: var(--danger-fg);
+  border-color: var(--danger-fg);
+}
+
+.reader-drawer__foot {
+  padding: 8px 12px;
+  border-top: 1px solid var(--pane-border);
+  font-size: 12px;
+}
+
+/* --------------------------------------------------------- dictionary */
+
+.reader-dictionary {
+  width: min(430px, calc(100% - 32px));
+  max-height: 40vh;
+  overflow-y: auto;
+  border: 1px solid var(--pane-border);
+  border-radius: 12px;
+  background: var(--pane-surface);
+  color: var(--pane-text);
+  box-shadow: var(--shadow-3);
+  font-size: 13px;
+}
+
+/* Anchored beside the selected word; JS sets `left`/`top` (pane-relative).
+   The static fallback keeps it visible if no selection point is known. */
+.reader-dictionary--anchored {
+  position: absolute;
+  left: 16px;
+  bottom: 44px;
+  z-index: 46;
+}
+
+.reader-dictionary--anchored[data-positioned='true'] {
+  bottom: auto;
+}
+
+.reader-dictionary__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--pane-border);
+}
+
+.reader-dictionary__phonetic { color: var(--pane-muted); }
+
+.reader-dictionary__close {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.reader-dictionary__body { padding: 8px 14px 12px; }
+.reader-dictionary__meaning { margin-bottom: 8px; }
+.reader-dictionary__pos {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--pane-accent);
+  font-style: italic;
+}
+.reader-dictionary__body p { margin: 4px 0; }
+
+/* ==========================================================================
+   Reader v4 — hover table of contents, optical zoom, chapter refresh
+   ========================================================================== */
+
+/* The panes container is the positioning context for the TOC overlay. */
+.reader-shell__panes {
+  position: relative;
+}
+
+/* Collapsed off-canvas: the drawer keeps its full width so the transition is
+   a pure translate (no reflow of 5,000 rows when it opens). */
+.reader-toc {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: min(330px, 88%);
+  display: flex;
+  flex-direction: column;
+  background: var(--pane-bg, var(--color-surface));
+  color: var(--pane-text, var(--color-text));
+  border-right: 1px solid var(--pane-border, var(--color-border));
+  box-shadow: var(--shadow-3);
+  transform: translateX(-102%);
+  transition: transform 170ms ease;
+  z-index: 80;
+}
+
+.reader-toc--open {
+  transform: translateX(0);
+}
+
+.reader-toc__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--pane-border, var(--color-border));
+}
+
+.reader-toc__title {
+  font-size: var(--text-sm);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.reader-toc__actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* TOC header buttons share the toolbar button system (28px, 7px radius). */
+.reader-toc__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  border: 1px solid var(--pane-border, var(--color-border));
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pane-text, var(--color-text));
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.reader-toc__btn:hover,
+.reader-toc__btn--active {
+  background: var(--pane-mark-bg);
+  border-color: var(--pane-accent, var(--color-accent));
+  color: var(--pane-accent, var(--color-accent));
+}
+
+.reader-toc__btn:focus-visible,
+.reader-toc__btn--active:focus-visible {
+  outline: 2px solid var(--pane-accent, var(--color-accent));
+  outline-offset: 1px;
+}
+
+/* The chapter status pill is supporting detail, not the visual anchor: the
+   title stays the boldest thing in the row. */
+.reader-toc__badge {
+  font-weight: 500;
+  opacity: 0.78;
+  flex: 0 0 auto;
+}
+
+.reader-toc__list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+
+.reader-toc__item {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 40px;
+}
+
+.reader-toc__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.reader-toc__row:hover {
+  background: var(--pane-mark-bg, rgba(138, 90, 43, 0.18));
+}
+
+.reader-toc__item--current .reader-toc__row {
+  background: var(--pane-mark-bg, rgba(138, 90, 43, 0.18));
+  box-shadow: inset 2px 0 0 var(--pane-accent, var(--color-accent));
+  font-weight: 650;
+}
+
+/* Keyboard focus row: a clear accent ring, independent of the current row. */
+.reader-toc__item--focused .reader-toc__row,
+.reader-toc__row:focus-visible {
+  background: var(--pane-mark-bg, rgba(138, 90, 43, 0.12));
+  box-shadow: inset 2px 0 0 var(--pane-accent, var(--color-accent));
+  outline: 2px solid var(--pane-accent, var(--color-accent));
+  outline-offset: -2px;
+}
+
+/* Pinned TOC in a wide dock is a PUSH column: the panes narrow beside
+   it instead of being covered (JS removes the class under 640px, where it
+   stays an overlay). */
+.reader-shell__panes--toc-pushed .reader-toc--pinned {
+  position: relative;
+  top: auto;
+  left: auto;
+  bottom: auto;
+  flex: 0 0 288px;
+  width: 288px;
+  height: auto;
+  align-self: stretch;
+  transform: none;
+  box-shadow: none;
+  border-right: 1px solid var(--pane-border, var(--color-border));
+}
+
+.reader-toc__index {
+  flex: 0 0 auto;
+  min-width: 34px;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+}
+
+.reader-toc__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-toc__empty {
+  padding: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+/* --- optical zoom ---------------------------------------------------------
+   The hook writes --reader-zoom-* on the SCROLLER; the inner body is the only
+   transformed element, so scroll ranges still work (a transformed box
+   contributes its visual overflow to the scrollable region). */
+.reader-pane__scroller[data-zoomed='true'] {
+  overflow: auto;
+}
+
+.reader-pane__scroller[data-zoomed='true'] .reader__body {
+  transform: translate(var(--reader-zoom-x, 0px), var(--reader-zoom-y, 0px))
+    scale(var(--reader-zoom-scale, 1));
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.reader-zoom-chip {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 75;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--pane-border, var(--color-border));
+  background: var(--pane-bg, var(--color-surface));
+  color: var(--pane-text, var(--color-text));
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  box-shadow: var(--shadow-1);
+}
+
+.reader-zoom-chip:hover {
+  border-color: var(--pane-accent, var(--color-accent));
+  color: var(--pane-accent, var(--color-accent));
+}
+
+/* --- chapter refresh ------------------------------------------------------ */
+
+.reader-pane__refresh {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--pane-accent, var(--color-accent));
+  border-bottom: 1px solid var(--pane-border, var(--color-border));
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.reader-pane__refresh-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: reader-refresh-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes reader-refresh-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.reader-pane__empty p {
+  margin: 0 0 var(--space-3);
+}
+
+.reader-toolbar-v3__btn--busy {
+  opacity: 0.6;
+}
+
+/* Reduced motion: instant drawer, no pulse. */
+@media (prefers-reduced-motion: reduce) {
+  .reader-toc {
+    transition: none;
+  }
+  .reader-pane__refresh-dot {
+    animation: none;
+  }
+  .reader-pane__scroller .reader__body {
+    scroll-behavior: auto;
+  }
+}
+
+/* ==========================================================================
+   Phase 5 Reader v2 Additions
+   ========================================================================== */
+
+/* Typography & Focus Enhancements */
+.reader-bionic-fixation {
+  font-weight: 700;
+}
+
+.reader-pane--focus-line .reader__rich p {
+  opacity: 0.35;
+  transition: opacity 0.18s ease-out;
+}
+.reader-pane--focus-line .reader__rich p:hover,
+.reader-pane--focus-line .reader__rich p:focus-within,
+.reader-pane--focus-line .reader__rich p.reader-paragraph--active,
+.reader-pane--focus-line .reader__rich p.reader-paragraph--tts-active {
+  opacity: 1;
+}
+
+/* Auto-hide chrome */
+.reader-shell--autohide .reader-toolbar-v3__host {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease-in-out;
+}
+.reader-shell--autohide.reader-shell--chrome-revealed .reader-toolbar-v3__host {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Fast jump pulse animation */
+@keyframes readerPulse {
+  0% {
+    background-color: var(--pane-accent, var(--accent));
+    color: var(--on-accent);
+    border-radius: 4px;
+    box-shadow: 0 0 12px var(--pane-accent, var(--accent));
+  }
+  50% {
+    background-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    color: inherit;
+    border-radius: 4px;
+  }
+  100% {
+    background-color: transparent;
+    color: inherit;
+    box-shadow: none;
+  }
+}
+
+.reader-paragraph--pulse {
+  animation: readerPulse 1.8s ease-out;
+}
+
+/* Live Typography Preview in Settings */
+.reader-settings__preview-box {
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--pane-border);
+  border-radius: var(--radius-md);
+  background: var(--pane-bg, var(--color-bg));
+  color: var(--pane-text, var(--color-text));
+}
+
+.reader-settings__preview-label {
+  display: block;
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--pane-text-muted);
+  margin-bottom: var(--space-2);
+}
+
+.reader-settings__preview-content {
+  overflow: hidden;
+  max-height: 180px;
+}
+
+/* WCAG Contrast Badge in Theme Tab */
+.reader-contrast-badge {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.reader-contrast--pass {
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+  color: var(--success-fg);
+}
+
+.reader-contrast--fail {
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-fg);
+}
+
+.reader-contrast-badge__ratio {
+  font-weight: 600;
+}
+
+/* Shortcut Conflict Banner in Settings */
+.reader-shortcut-conflict-banner {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--color-text);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-3);
+}
+
+.reader-shortcut-conflict-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* Tag Chips in Annotations Drawer */
+.reader-drawer__tags-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.reader-tag-chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.reader-tag-chip:hover {
+  border-color: var(--color-accent);
+  color: var(--color-text);
+}
+
+.reader-tag-chip--active {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--on-accent);
+}
+
+.reader-tag-chip--quick {
+  background: var(--color-bg-subtle);
+  border-style: dashed;
+}
+
+.reader-annotation__quick-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: var(--space-1) 0;
+}
+
+.reader-drawer__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.reader-drawer__header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Reading Stats Dialog Modal */
+.reader-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--pane-text, #101010) 45%, transparent);
+  backdrop-filter: blur(2px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reader-stats-dialog {
+  background: var(--pane-surface, var(--pane-bg));
+  color: var(--pane-text);
+  border: 1px solid var(--pane-border);
+  border-radius: var(--radius-lg, 12px);
+  width: 90%;
+  max-width: 580px;
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+}
+
+.reader-stats-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--pane-border);
+}
+
+.reader-stats-dialog__head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.reader-stats-dialog__close {
+  background: transparent;
+  border: none;
+  font-size: 1.5rem;
+  color: var(--pane-text-muted);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.reader-stats-dialog__body {
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.reader-stats-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+}
+
+.reader-stats-card {
+  padding: var(--space-3);
+  background: var(--pane-bg);
+  border-radius: var(--radius-md, 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reader-stats-card__label {
+  font-size: var(--text-xs);
+  color: var(--pane-text-muted);
+}
+
+.reader-stats-card__val {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--pane-text);
+}
+
+.reader-stats-card__sub {
+  font-size: var(--text-xs);
+  color: var(--pane-text-muted);
+}
+
+.reader-stats-goal {
+  padding: var(--space-3);
+  border: 1px solid var(--pane-border);
+  border-radius: var(--radius-md, 8px);
+}
+
+.reader-stats-goal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.reader-stats-goal__presets {
+  display: flex;
+  gap: 4px;
+}
+
+.reader-stats-goal__btn {
+  font-size: var(--text-xs);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--pane-border);
+  background: transparent;
+  cursor: pointer;
+}
+
+.reader-stats-goal__btn.active {
+  background: var(--pane-accent);
+  color: var(--pane-bg);
+  border-color: var(--pane-accent);
+}
+
+.reader-stats-goal__bar {
+  height: 8px;
+  background: color-mix(in srgb, var(--pane-text) 16%, var(--pane-bg));
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.reader-stats-goal__fill {
+  height: 100%;
+  background: var(--pane-accent);
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+
+.reader-stats-chart-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.reader-stats-chart__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.reader-stats-chart__head h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.reader-stats-chart__range {
+  display: flex;
+  gap: 4px;
+}
+
+.reader-stats-chart__range button {
+  font-size: var(--text-xs);
+  padding: 2px 8px;
+  border: 1px solid var(--pane-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.reader-stats-chart__range button.active {
+  background: var(--pane-accent);
+  color: var(--pane-bg);
+  border-color: var(--pane-accent);
+}
+
+.reader-stats-svg-container {
+  padding: var(--space-3) var(--space-2);
+  background: var(--pane-bg);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--pane-border);
+}
+
+.reader-stats-svg {
+  width: 100%;
+  height: 140px;
+}
+
+.bar-normal {
+  fill: color-mix(in srgb, var(--pane-accent) 55%, var(--pane-bg));
+  transition: fill 0.15s ease;
+}
+
+.bar-normal:hover,
+.bar-goal-met:hover {
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.bar-goal-met {
+  fill: var(--pane-accent);
+}
+
+.reader-stats-chart__labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--pane-text-muted);
+  margin-top: 4px;
+  padding: 0 4px;
+}

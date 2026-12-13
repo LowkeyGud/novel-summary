@@ -1,0 +1,62 @@
+{
+  "id": "chatgpt",
+  "name": "ChatGPT",
+  "url": "https://chatgpt.com/",
+  "note": "May need selector updates \u2014 web chat sites change their DOM frequently. Verify selectors with the Doctor after any site redesign.",
+  "may_need_selector_updates": true,
+  "profile_dir": "chatgpt",
+  "builtin": true,
+  "verified": true,
+  "input_strategy": "auto",
+  "send_strategy": "auto",
+  "completion_strategy": "auto",
+  "extraction_strategy": "copy_then_dom",
+  "new_chat_strategy": "auto",
+  "new_chat_every_n": 10,
+  "selectors": {
+    "input": "#prompt-textarea, [role='textbox'], div[contenteditable='true'], textarea",
+    "send_button": "[data-testid='send-button'], button[aria-label*='Send'], role=button[name='Send prompt']",
+    "response_container": "[data-message-author-role='assistant'], [data-message-role='assistant']",
+    "stop_button": "[data-testid='stop-button'], button[aria-label*='Stop'], role=button[name='Stop streaming']",
+    "completion_indicator": "[data-testid='copy-turn-action-button'], button[aria-label*='Copy']",
+    "new_chat_button": "a[href='/'], button[aria-label*='New chat'], role=link[name='New chat']",
+    "login_indicator": "[data-testid='profile'], .user-avatar",
+    "regenerate_button": "button[aria-label*='Regenerate'], [data-testid='regenerate-turn-action-button'], button:has-text('Regenerate')",
+    "quota_indicator": "",
+    "error_banner": "[role='alert'], .text-token-text-error",
+    "attachment_indicator": "[data-testid*='attachment'], [class*='attachment']",
+    "message_container": "[data-message-author-role='user'], [data-message-author-role='assistant']"
+  },
+  "login_detect": {
+    "selectors": [
+      "button:has-text('Log in')",
+      "a:has-text('Log in')"
+    ],
+    "text_markers": [
+      "log in to continue",
+      "sign in to continue"
+    ],
+    "logged_in_selectors": [
+      "[data-testid='profile']",
+      ".user-avatar"
+    ]
+  },
+  "captcha_detect": {
+    "selectors": [
+      ".cf-turnstile",
+      "#challenge-form"
+    ],
+    "text_markers": [
+      "verify you are human",
+      "checking your browser"
+    ]
+  },
+  "timing": {
+    "min_interval_seconds": 20,
+    "cooldown_calls": 8,
+    "cooldown_seconds": 180,
+    "daily_quota": 0,
+    "response_stability_polls": 3,
+    "stall_grace_seconds": 40
+  }
+}

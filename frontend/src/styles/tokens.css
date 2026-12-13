@@ -1,0 +1,370 @@
+/**
+ * Design tokens v2 — NovelSummary UI.
+ *
+ * v2 structure (Track C Round 1):
+ *   - Components consume SEMANTIC tokens only: surface-0..3, text-*,
+ *     border-*, accent*, status triplets (bg/fg/border), focus-ring,
+ *     overlay-scrim, chart-1..6, shadow-1..3, plus the shared radius /
+ *     spacing / typography / motion scales.
+ *   - Four themes define every semantic token: light (:root), dark
+ *     ([data-theme='dark']), sepia ([data-theme='sepia']) and custom
+ *     ([data-theme='custom']). Every foreground/background pairing is
+ *     asserted to meet WCAG AA (4.5:1 text, 3:1 UI) by
+ *     src/styles/tokens.test.ts — the machine-readable contract.
+ *   - Legacy token names (--color-primary, --color-background, …) remain
+ *     as ALIASES below until every view migrates; they resolve through the
+ *     semantic tokens and therefore follow the active theme automatically.
+ *
+ * Dark also applies via the OS media query (pre-JS paint) unless an
+ * explicit user choice (light/sepia/custom) is set on <html data-theme>.
+ *
+ * No webfont @import here on purpose: the app must work fully offline, so
+ * 'Source Serif 4' / 'Inter' gracefully fall back to Georgia / system fonts.
+ */
+
+:root {
+  /* ---- Fonts ---- */
+  --font-serif: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', system-ui, 'Segoe UI', sans-serif;
+
+  /* ---- Surfaces (light) ---- */
+  --surface-0: #f7f5f0; /* page background */
+  --surface-1: #ffffff; /* cards, dialogs */
+  --surface-2: #efeee8; /* sunken panels, hover fills */
+  --surface-3: #e3e1db; /* pressed fills, table strips */
+
+  /* ---- Text (light) ---- */
+  --text-primary: #26232e;
+  --text-secondary: #55515f;
+  --text-muted: #615d69;
+  --text-disabled: #8f8b99; /* AA-exempt; still ≥3:1 on surface-1 */
+
+  /* ---- Borders (light) ---- */
+  --border-subtle: #e3e1db; /* decorative separators (exempt from 3:1) */
+  --border-strong: #8d8a99; /* component boundaries: ≥3:1 on surface-1 */
+
+  /* ---- Accent (light) ---- */
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --on-accent: #ffffff;
+
+  /* ---- Status triplets (light): fg ≥4.5 on bg and on surface-1 ---- */
+  --success-bg: #e2f1e8;
+  --success-fg: #1d7a4f;
+  --success-border: #a5d6bd;
+  --warning-bg: #f8eeda;
+  --warning-fg: #8a5410;
+  --warning-border: #dfc18b;
+  --danger-bg: #f9e9e7;
+  --danger-fg: #b83327;
+  --danger-border: #e9a69d;
+  --info-bg: #e7eef9;
+  --info-fg: #2b5cad;
+  --info-border: #a8c1e6;
+
+  /* ---- Focus & scrim (light) ---- */
+  --focus-ring: #4f46e5; /* ≥3:1 on every surface */
+  --overlay-scrim: rgba(10, 8, 16, 0.55);
+
+  /* ---- Charts (light): strokes/fills ≥3:1 on surface-1 ---- */
+  --chart-1: #4f46e5;
+  --chart-2: #0f766e;
+  --chart-3: #b45309;
+  --chart-4: #be123c;
+  --chart-5: #0369a1;
+  --chart-6: #7c3aed;
+
+  /* ---- Shadows (light) ---- */
+  --shadow-1: 0 1px 2px rgba(31, 27, 45, 0.07);
+  --shadow-2: 0 3px 10px rgba(31, 27, 45, 0.09);
+  --shadow-3: 0 12px 32px rgba(31, 27, 45, 0.14);
+
+  /* ---- Artwork: novel-cover gradients (theme-independent, like a book's
+     printed cover — the cover keeps its colours in every theme) ---- */
+  --cover-foreground: rgba(255, 255, 255, 0.94);
+  --cover-chip-bg: rgba(0, 0, 0, 0.6);
+  --cover-gradient-1: linear-gradient(135deg, #4f46e5, #7c3aed);
+  --cover-gradient-2: linear-gradient(135deg, #0f766e, #155e75);
+  --cover-gradient-3: linear-gradient(135deg, #b45309, #7c2d12);
+
+  /* ---- Reader paper themes: the reader's own sepia/night paper, fixed
+     across app themes (a paper choice, not an app theme) ---- */
+  --paper-sepia-bg: #f4ecd8;
+  --paper-sepia-fg: #4a3f2c;
+  --paper-night-bg: #0b0d12;
+  --paper-night-fg: #b9c0d4;
+
+  /* ---- Spacing — 4px base, linear ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-11: 44px;
+  --space-12: 48px;
+  --space-13: 52px;
+  --space-14: 56px;
+  --space-15: 60px;
+  --space-16: 64px;
+
+  /* ---- Radii ---- */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  /* ---- Typography ---- */
+  --text-xs: 12px;
+  --leading-xs: 1.5;
+  --text-sm: 13px;
+  --leading-sm: 1.5;
+  --text-md: 14px;
+  --leading-md: 1.55;
+  --text-base: 16px;
+  --leading-base: 1.6;
+  --text-lg: 18px;
+  --leading-lg: 1.6;
+  --text-xl: 20px;
+  --leading-xl: 1.4;
+  --text-2xl: 24px;
+  --leading-2xl: 1.3;
+  --text-3xl: 30px;
+  --leading-3xl: 1.2;
+
+  /* ---- Reader (Summary Reader panel — Phase 1 Agent C3, additive) ---- */
+  --font-reader: var(--font-serif);
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --reader-font-size-s: 15px;
+  --reader-font-size-m: 17px;
+  --reader-font-size-l: 19px;
+  --reader-leading: 1.75;
+  --reader-measure: 65ch;
+  /* Accent for the active pane in Split mode; resolves against the pane's
+     own paper accent so it matches the reading theme. */
+  --reader-active-pane-accent: var(--pane-accent, var(--accent));
+
+  /* ---- Motion & transitions ---- */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 260ms;
+  --duration-instant: 0ms;
+  --duration-fast: 150ms;
+  --duration-normal: 250ms;
+  --duration-slow: 350ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ==== v1 aliases — resolve through the v2 semantic tokens above ==== */
+  --color-primary: var(--accent);
+  --color-primary-hover: var(--accent-hover);
+  --color-on-primary: var(--on-accent);
+  --color-background: var(--surface-0);
+  --color-surface: var(--surface-1);
+  --color-surface-alt: var(--surface-2);
+  --color-text: var(--text-primary);
+  --color-muted: var(--text-muted);
+  --color-border: var(--border-subtle);
+  --color-success: var(--success-fg);
+  --color-warning: var(--warning-fg);
+  --color-error: var(--danger-fg);
+  --color-overlay: var(--overlay-scrim);
+  --shadow-sm: var(--shadow-1);
+  --shadow-md: var(--shadow-2);
+  --shadow-lg: var(--shadow-3);
+}
+
+/* ---- Dark theme via OS preference (skipped for explicit choices) ---- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']):not([data-theme='sepia']):not([data-theme='custom']) {
+    --surface-0: #16141c;
+    --surface-1: #1f1c28;
+    --surface-2: #2a2637;
+    --surface-3: #37304b;
+
+    --text-primary: #e9e7f0;
+    --text-secondary: #c1bcd1;
+    --text-muted: #a09bb2;
+    --text-disabled: #6f6a82;
+
+    --border-subtle: #343044;
+    --border-strong: #6e6884;
+
+    --accent: #8b90f5;
+    --accent-hover: #a3a7f8;
+    --on-accent: #14122b;
+
+    --success-bg: #1d3327;
+    --success-fg: #6fc494;
+    --success-border: #2f5b43;
+    --warning-bg: #342b16;
+    --warning-fg: #dca655;
+    --warning-border: #66521f;
+    --danger-bg: #39211d;
+    --danger-fg: #e4695b;
+    --danger-border: #6e322b;
+    --info-bg: #1b2b40;
+    --info-fg: #82b1ea;
+    --info-border: #2e4a6b;
+
+    --focus-ring: #a3a7f8;
+    --overlay-scrim: rgba(0, 0, 0, 0.6);
+
+    --chart-1: #8b90f5;
+    --chart-2: #34d0b0;
+    --chart-3: #e0a23e;
+    --chart-4: #f27d9d;
+    --chart-5: #6fb7f2;
+    --chart-6: #b79af5;
+
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.45);
+    --shadow-2: 0 3px 10px rgba(0, 0, 0, 0.5);
+    --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* ---- Dark theme via explicit app toggle ---- */
+[data-theme='dark'] {
+  --surface-0: #16141c;
+  --surface-1: #1f1c28;
+  --surface-2: #2a2637;
+  --surface-3: #37304b;
+
+  --text-primary: #e9e7f0;
+  --text-secondary: #c1bcd1;
+  --text-muted: #a09bb2;
+  --text-disabled: #6f6a82;
+
+  --border-subtle: #343044;
+  --border-strong: #6e6884;
+
+  --accent: #8b90f5;
+  --accent-hover: #a3a7f8;
+  --on-accent: #14122b;
+
+  --success-bg: #1d3327;
+  --success-fg: #6fc494;
+  --success-border: #2f5b43;
+  --warning-bg: #342b16;
+  --warning-fg: #dca655;
+  --warning-border: #66521f;
+  --danger-bg: #39211d;
+  --danger-fg: #e4695b;
+  --danger-border: #6e322b;
+  --info-bg: #1b2b40;
+  --info-fg: #82b1ea;
+  --info-border: #2e4a6b;
+
+  --focus-ring: #a3a7f8;
+  --overlay-scrim: rgba(0, 0, 0, 0.6);
+
+  --chart-1: #8b90f5;
+  --chart-2: #34d0b0;
+  --chart-3: #e0a23e;
+  --chart-4: #f27d9d;
+  --chart-5: #6fb7f2;
+  --chart-6: #b79af5;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-2: 0 3px 10px rgba(0, 0, 0, 0.5);
+  --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+/* ---- Sepia theme (warm parchment, book-like) ---- */
+[data-theme='sepia'] {
+  --surface-0: #f4ecd8;
+  --surface-1: #fdfaf2;
+  --surface-2: #eae0c8;
+  --surface-3: #dccfb2;
+
+  --text-primary: #2c2214;
+  --text-secondary: #4e4230;
+  --text-muted: #6e5c46;
+  --text-disabled: #9a8a72;
+
+  --border-subtle: #d8ccb0;
+  --border-strong: #8f7c5f;
+
+  --accent: #8b4a18;
+  --accent-hover: #703810;
+  --on-accent: #ffffff;
+
+  --success-bg: #e7efe3;
+  --success-fg: #286e3f;
+  --success-border: #abcbaa;
+  --warning-bg: #f4e8d2;
+  --warning-fg: #94570f;
+  --warning-border: #d9b87e;
+  --danger-bg: #f6e4df;
+  --danger-fg: #a82820;
+  --danger-border: #dba49b;
+  --info-bg: #e6eaf1;
+  --info-fg: #3d5e94;
+  --info-border: #a9bbd3;
+
+  --focus-ring: #8b4a18;
+  --overlay-scrim: rgba(44, 34, 20, 0.65);
+
+  --chart-1: #8b4a18;
+  --chart-2: #286e3f;
+  --chart-3: #94570f;
+  --chart-4: #a82820;
+  --chart-5: #3d5e94;
+  --chart-6: #6b4e8e;
+
+  --shadow-1: 0 1px 2px rgba(44, 34, 20, 0.08);
+  --shadow-2: 0 3px 10px rgba(44, 34, 20, 0.11);
+  --shadow-3: 0 12px 32px rgba(44, 34, 20, 0.16);
+}
+
+/* ---- Custom theme (cool slate + teal — user-selectable 4th theme) ---- */
+[data-theme='custom'] {
+  --surface-0: #10171d;
+  --surface-1: #17222b;
+  --surface-2: #20303b;
+  --surface-3: #2b3e4c;
+
+  --text-primary: #e7eff3;
+  --text-secondary: #b7c8d2;
+  --text-muted: #93a9b6;
+  --text-disabled: #5f7380;
+
+  --border-subtle: #253845;
+  --border-strong: #6e8494;
+
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --on-accent: #0b2b27;
+
+  --success-bg: #14302a;
+  --success-fg: #6fe0ac;
+  --success-border: #1f5c4a;
+  --warning-bg: #322a12;
+  --warning-fg: #e9c452;
+  --warning-border: #6b5a1e;
+  --danger-bg: #3a1f22;
+  --danger-fg: #f39c9c;
+  --danger-border: #7a3438;
+  --info-bg: #12293a;
+  --info-fg: #7fc6f2;
+  --info-border: #26506b;
+
+  --focus-ring: #5eead4;
+  --overlay-scrim: rgba(4, 8, 12, 0.6);
+
+  --chart-1: #2dd4bf;
+  --chart-2: #6fb7f2;
+  --chart-3: #e9c452;
+  --chart-4: #f39c9c;
+  --chart-5: #b79af5;
+  --chart-6: #6fe0ac;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 3px 10px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.55);
+}

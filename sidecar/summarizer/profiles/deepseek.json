@@ -1,0 +1,60 @@
+{
+  "id": "deepseek",
+  "name": "DeepSeek Chat",
+  "url": "https://chat.deepseek.com/",
+  "note": "May need selector updates \u2014 requires sign-in in the automation window. Verify selectors with the Doctor after any site redesign.",
+  "may_need_selector_updates": true,
+  "profile_dir": "deepseek",
+  "builtin": true,
+  "verified": false,
+  "input_strategy": "auto",
+  "send_strategy": "auto",
+  "completion_strategy": "auto",
+  "extraction_strategy": "copy_then_dom",
+  "new_chat_strategy": "auto",
+  "new_chat_every_n": 10,
+  "selectors": {
+    "input": "textarea#chat-input, textarea[placeholder*='Message'], [role='textbox'], textarea, [contenteditable='true']",
+    "send_button": "[role='button'][aria-disabled]:has(svg), button[aria-label*='Send'], button[type='submit']",
+    "response_container": ".ds-markdown, [class*='assistant'] .markdown-body, .assistant-message",
+    "stop_button": "button[aria-label*='Stop'], [role='button'][aria-label*='Stop']",
+    "completion_indicator": "button[aria-label*='Copy'], [class*='copy']",
+    "new_chat_button": "button:has-text('New chat'), [aria-label*='New chat']",
+    "login_indicator": "[class*='avatar'], [class*='user-info']",
+    "regenerate_button": "button:has-text('Regenerate'), [aria-label*='Regenerate']",
+    "quota_indicator": "",
+    "error_banner": "[role='alert']",
+    "attachment_indicator": "[class*='attachment'], [class*='file-card']",
+    "message_container": ".ds-markdown, [class*='assistant'] .markdown-body"
+  },
+  "login_detect": {
+    "selectors": [
+      "button:has-text('Log in')",
+      "button:has-text('Sign in')"
+    ],
+    "text_markers": [
+      "log in to continue",
+      "sign in to continue"
+    ],
+    "logged_in_selectors": [
+      "[class*='avatar']"
+    ]
+  },
+  "captcha_detect": {
+    "selectors": [
+      ".cf-turnstile"
+    ],
+    "text_markers": [
+      "verify you are human",
+      "checking your browser"
+    ]
+  },
+  "timing": {
+    "min_interval_seconds": 25,
+    "cooldown_calls": 8,
+    "cooldown_seconds": 180,
+    "daily_quota": 0,
+    "response_stability_polls": 3,
+    "stall_grace_seconds": 45
+  }
+}

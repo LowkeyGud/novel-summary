@@ -1,0 +1,12 @@
+packages:
+  - frontend
+
+# pnpm >= 12 build-script allowlist (renamed from onlyBuiltDependencies).
+allowBuilds:
+  esbuild: true
+  "@tauri-apps/cli": true
+  # Banner-only postinstall scripts (funding/donation notices) — nothing to
+  # build, explicitly declined so `pnpm install` exits 0.
+  "core-js": false
+  "es5-ext": false
+

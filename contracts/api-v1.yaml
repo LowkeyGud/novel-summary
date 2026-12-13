@@ -1,0 +1,4889 @@
+# ============================================================================
+# NovelSummary Sidecar API — OpenAPI 3.1 contract (FROZEN once written)
+#
+# Source of truth for field names: contracts/entities.py (mirrors entities.ts
+# and schema.sql byte-for-byte). Owner: Phase 0 Agent 0B.
+#
+# Phase 0 note: the sidecar's responses are placeholder STUBS. Every stubbed
+# operation marks its response with an `X-Stub: true` response header; the
+# real implementations arrive in Phase 1. Operations whose Phase 0 handler
+# already reads the real SQLite repository (getNovel, getNovelToc, getJob,
+# getChapterSummary, searchChapters, getSettings) and the fully real
+# shutdownSidecar do NOT set that header.
+#
+# Counting note: this file contains 20 distinct URL paths carrying 24
+# operations (POST/GET share /api/novels, /api/jobs, /api/settings and
+# /api/exports). The 18 Phase 0 operations plus POST /api/scrape (Phase 1-A
+# additive), GET /api/summarizer/{limits,doctor} (Phase 1-B additive),
+# GET /api/summarizer/provider-check (Phase 1-C additive) and
+# GET /api/exports + GET /api/exports/{export_id}/file (Phase 2-B additive)
+# make up the total.
+# ============================================================================
+
+openapi: 3.1.0
+info:
+  title: NovelSummary Sidecar API
+  version: 1.0.0
+  description: |
+    Local HTTP API exposed by the Python sidecar (FastAPI) bound to
+    127.0.0.1 on an OS-assigned ephemeral port, consumed by the Tauri
+    WebView frontend.
+
+    **Authentication.** The sidecar prints a one-line stdout handshake
+    (`NOVEL_SUMMARY_HANDSHAKE {"port":..,"token":..,"pid":..}`); the shell
+    injects `{ port, token }` into the WebView. Every endpoint except
+    `GET /api/health` requires `Authorization: Bearer <token>`.
+
+    **Phase 0 stubs.** Responses are placeholder bodies; a stubbed response
+    carries the `X-Stub: true` response header. Phase 1 replaces the bodies
+    with real implementations. Concretely, the Phase 0 handlers are:
+
+    * PURE STUB (X-Stub: true): GET /api/novels, POST/GET /api/jobs,
+      the four POST /api/jobs/{id}/control endpoints, POST /api/exports,
+      PUT /api/settings (the UPSERT write is real, but Phase 1 completes it
+      with a key allowlist and JSON-value validation).
+    * REAL-LITE (reads the real SQLite repository, no X-Stub header):
+      GET /api/novels/{id}, GET /api/novels/{id}/toc, GET /api/jobs/{id},
+      GET /api/summaries/{novel_id}/{chapter_index}, GET /api/search,
+      GET /api/settings.
+    * FULLY REAL: POST /api/shutdown and GET /api/health.
+
+    **Phase 1-A additions.** POST /api/novels is REAL: it resolves a site
+    adapter via scraper.registry, fetches the TOC and persists the novel
+    plus one chapter row per TOC entry (duplicate source_url -> 409 before
+    any rows are written; TOC fetch failure or an empty TOC -> 502).
+    POST /api/scrape is REAL: incremental scraping of a chapter range
+    (cached chapters are skipped with zero network traffic; a failed
+    chapter is recorded and never aborts the run).
+
+    **Phase 1-C additions.** Every remaining Phase 0 stub is now REAL: the
+    X-Stub header is retired. POST /api/exports generates actual
+    EPUB/PDF/TXT artifacts (sidecar/exporter) into `<db dir>/exports` and
+    persists the exports row. POST/GET /api/jobs and GET /api/novels are
+    repository-backed. The four job-control endpoints enforce
+    contracts/job-state-machine.md (409 on illegal transitions, no-op
+    acks on repeats); until the Phase 2 runner exists they write the job
+    status DIRECTLY instead of signalling a runner (interim). PUT
+    /api/settings validates the key allowlist and JSON value shapes.
+    NEW: GET /api/summarizer/provider-check — the lightweight
+    config/URL doctor (config shape + reachability probe, 200 always).
+
+    **Phase 2-B additions.** GET /api/search is upgraded: hits now carry a
+    bm25 rank `score` (higher = better; results are score-ordered) and
+    `chapter_title`, the default limit drops to 20 (max 50), and queries
+    shorter than 2 characters return 200 with an empty result list (the
+    search UI debounces; short prefixes are not worth an FTS round trip).
+    NEW: GET /api/exports?job_id= — export history (per job or the whole
+    library, newest first). NEW: GET /api/exports/{export_id}/file —
+    streams the generated artifact with its proper media type and a
+    Content-Disposition attachment header; the path is guarded against
+    escaping the exports directory.
+
+    **Phase 4-B addition.** DELETE /api/novels/{id} — deletes a novel and
+    every dependent row in one transaction (chapters incl. FTS5 index, the
+    novel's jobs with their job_logs and exports rows, glossary terms,
+    reading_progress); 409 while any job of the novel is still
+    non-terminal; 200 returns the DeleteNovelResponse cascade counts.
+
+    **Errors.** All failures return `{"detail": <string>}` (Error schema).
+    401 missing/invalid token; 404 unknown id; 409 duplicate source_url on
+    POST /api/novels; 422 request validation (FastAPI/pydantic).
+x-path-count: 25
+x-operation-count: 30
+servers:
+  - url: "http://127.0.0.1:{port}"
+    description: Local sidecar on an ephemeral port (never exposed beyond localhost).
+    variables:
+      port:
+        default: "8000"
+        description: Port announced in the NOVEL_SUMMARY_HANDSHAKE line.
+security:
+  - bearerAuth: []
+tags:
+  - name: system
+    description: Health and shutdown.
+  - name: novels
+    description: Library registration and per-novel reads.
+  - name: jobs
+    description: Pipeline runs and their control surface.
+  - name: scrape
+    description: >
+      Incremental chapter scraping (Phase 1-A; synchronous for testability —
+      Phase 2's job runner calls scraper.runner.scrape_range directly).
+  - name: exports
+    description: EPUB/PDF/TXT generation.
+  - name: summaries
+    description: Per-chapter summaries.
+  - name: search
+    description: Full-text search across chapters.
+  - name: settings
+    description: Key/value settings (values are JSON-encoded strings).
+
+paths:
+  # ------------------------------------------------------------------ system
+  /api/health:
+    get:
+      operationId: getHealth
+      tags: [system]
+      summary: Liveness probe (the ONLY unauthenticated endpoint).
+      description: >
+        Polled by the Tauri shell (10 s timeout) after the stdout handshake
+        line is parsed. Defined directly in sidecar/main.py; never fails
+        while the process is serving.
+      security: []
+      responses:
+        "200":
+          description: Sidecar is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: ok
+                version: "1.0.0"
+
+  /api/shutdown:
+    post:
+      operationId: shutdownSidecar
+      tags: [system]
+      summary: Ask the sidecar process to exit gracefully.
+      description: >
+        Sets uvicorn's `should_exit` flag on the server stored in
+        app.state.server. Fully real in Phase 0; also safe when no server
+        object is attached (acknowledges without crashing).
+      responses:
+        "200":
+          description: Shutdown requested; the process exits shortly after.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+              example:
+                ok: true
+                detail: shutdown requested
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ------------------------------------------------- system (additive paths)
+  /api/system/paths:
+    get:
+      operationId: getSystemPaths
+      tags: [system]
+      summary: The app's data directories (Settings export-location display).
+      description: >
+        REAL (additive): reports the data dir, the SQLite db path, the
+        default exports folder (`<data dir>/exports`) and the currently
+        resolved exports folder (the `export.directory` setting when set,
+        else the default). The export-write route and the file-serving
+        router resolve the SAME directory.
+      responses:
+        "200":
+          description: Current paths.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data_dir, db_path, default_export_dir, export_dir, is_custom]
+                properties:
+                  data_dir: { type: string }
+                  db_path: { type: string }
+                  default_export_dir: { type: string }
+                  export_dir: { type: string }
+                  is_custom: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/system/open-path:
+    post:
+      operationId: openPathInExplorer
+      tags: [system]
+      summary: Reveal a path in Windows Explorer (folders open; files selected).
+      description: >
+        REAL (additive): used by the export dialogs' "Open folder" buttons.
+        404 when the path does not exist — nothing is ever created here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                  description: Existing file or folder path to reveal.
+      responses:
+        "200":
+          description: Opened (or reveal requested) in Explorer.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+        "404":
+          description: The path does not exist on disk.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/system/prerequisites:
+    get:
+      operationId: getSystemPrerequisites
+      tags: [system]
+      summary: Check system prerequisites (installed Edge/Chrome and WebView2 runtime).
+      responses:
+        "200":
+          description: Prerequisite status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemPrerequisitesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ------------------------------------------------------------- browsers
+  /api/browser/installations:
+    get:
+      operationId: getBrowserInstallations
+      tags: [system]
+      summary: Detected browsers + the stored choice per purpose.
+      description: >
+        REAL (Round 1, additive): well-known-path and StartMenuInternet
+        registry detection of Chromium-family installs (Edge/Chrome/Brave,
+        stable/beta/dev/canary) with exe version resources, plus the stored
+        browser.scraper_choice / browser.ai_choice.
+      responses:
+        "200":
+          description: Detected installs and current choices.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserInstallationsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/browser/validate:
+    post:
+      operationId: validateBrowser
+      tags: [system]
+      summary: Validate a browser choice by launching it.
+      description: >
+        REAL (Round 1, additive): launches the chosen browser headfully for
+        ~2 seconds with a throwaway profile and reports the real Chromium
+        version. browser_id/custom_path validate an unsaved candidate;
+        without them the purpose's stored choice is validated.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrowserValidationRequest"
+      responses:
+        "200":
+          description: Launch outcome (ok=false carries the failure message).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserValidationResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/system/boot-trace:
+    get:
+      operationId: getBootTrace
+      tags: [system]
+      summary: Startup trace (monotonic ms per boot stage).
+      description: >
+        REAL (Round 1, additive): read-only trace recorded once per process
+        by sidecar/boot_trace.py — interpreter-ready, framework imports,
+        routers imported, db ready, handshake sent, first health check,
+        first authenticated call, post-bind warmup. Serves the hidden
+        diagnostics panel; the same stages are logged to stderr at boot.
+      responses:
+        "200":
+          description: The boot trace stages.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BootTraceResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ------------------------------------------------------------------ novels
+  /api/novels:
+    post:
+      operationId: addNovel
+      tags: [novels]
+      summary: Register a novel by source URL and scrape its TOC.
+      description: >
+        REAL (Phase 1-A): resolves a site adapter via scraper.registry,
+        fetches best-effort metadata and the table of contents, then
+        persists the novel + one chapter row per TOC entry (PENDING
+        scrape/summary status). Duplicate source_url -> 409 before any rows
+        are written; a failed or empty TOC fetch -> 502. Phase 2's job
+        runner starts the scrape pipeline after this registration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddNovelRequest"
+            example:
+              source_url: https://example.com/novel/rebirth
+              title: Rebirth of the Ledger
+              author: Anonymous
+      responses:
+        "200":
+          description: Novel registered with its TOC preview (all chapters PENDING).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddNovelResponse"
+              example:
+                novel:
+                  id: 1
+                  title: Rebirth of the Ledger
+                  author: Anonymous
+                  source_url: https://example.com/novel/rebirth
+                  language: en
+                  created_at: "2026-01-01 12:00:00"
+                  updated_at: "2026-01-01 12:00:00"
+                toc:
+                  - chapter_index: 1
+                    title: The Cold Road North
+                    scrape_status: PENDING
+                    summary_status: PENDING
+                  - chapter_index: 2
+                    title: The Iron Gate
+                    scrape_status: PENDING
+                    summary_status: PENDING
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "502":
+          description: TOC fetch failed (site unreachable/blocked/no chapters).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: "failed to fetch TOC: HTTP_404: TOC page missing"
+    get:
+      operationId: listNovels
+      tags: [novels]
+      summary: List the library with per-novel progress.
+      description: >
+        Phase 0 STUB (X-Stub: true): returns an empty list. Phase 1 wires
+        Repository.list_novels() (LEFT JOIN progress aggregates, newest
+        first) here.
+      responses:
+        "200":
+          description: "Library snapshot (Phase 0: empty placeholder, X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NovelsResponse"
+              example:
+                novels: []
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/novels/{id}:
+    get:
+      operationId: getNovel
+      tags: [novels]
+      summary: Novel detail (novel + full chapter list).
+      description: >
+        Phase 0 REAL-LITE: backed by the real repository (progress counts +
+        chapters); 404 for unknown ids. No X-Stub header.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+      responses:
+        "200":
+          description: Novel with progress and its chapters ordered by chapter_index.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NovelDetailResponse"
+              example:
+                novel:
+                  id: 1
+                  title: Rebirth of the Ledger
+                  source_url: https://example.com/novel/rebirth
+                  language: en
+                  created_at: "2026-01-01 12:00:00"
+                  updated_at: "2026-01-01 12:00:00"
+                  total_chapters: 120
+                  summarized_chapters: 64
+                  failed_chapters: 2
+                chapters: []
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      operationId: updateNovel
+      tags: [novels]
+      summary: Edit the novel's title, author or cover.
+      description: >
+        Reader v4. Every field is optional and additive: omitted fields keep
+        their value, an empty title/author clears that field, and
+        `cover_url` is downloaded by the SIDECAR (never the WebView) — it must
+        be http(s), a raster image and at most 8 MB (422 otherwise). An empty
+        `cover_url` removes the stored cover.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNovelRequest"
+            example:
+              title: Rebirth of the Ledger
+              author: Wen Ruo
+              cover_url: https://example.com/cover.jpg
+      responses:
+        "200":
+          description: The updated novel row.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Novel"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      operationId: deleteNovel
+      tags: [novels]
+      summary: Delete a novel and every dependent row (cascade).
+      description: >
+        Phase 4-B REAL: removes the novel together with its chapters (the
+        FTS5 sync triggers keep chapters_fts in step), its jobs and each
+        job's job_logs and exports rows, its glossary terms and its
+        reading_progress rows — all in ONE transaction. 404 for unknown
+        ids; 409 while any job of the novel is still non-terminal
+        (QUEUED/SCRAPING/SUMMARIZING/EXPORTING/PAUSED) — cancel those
+        first; 200 with the cascade report (per-table removed-row counts)
+        on success. Export FILES on disk are intentionally left alone
+        (the row's artifact may still be shared or archived; the file
+        layer reports exists=false once the artifact is gone).
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+      responses:
+        "200":
+          description: >
+            The novel and all dependents were deleted; counts are the rows
+            removed per table.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteNovelResponse"
+              example:
+                novel_id: 1
+                chapters: 120
+                jobs: 3
+                job_logs: 214
+                exports: 2
+                glossary_terms: 48
+                reading_progress: 1
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/novels/{id}/toc:
+    get:
+      operationId: getNovelToc
+      tags: [novels]
+      summary: Table-of-contents entries with scrape/summary status.
+      description: >
+        Phase 0 REAL-LITE: backed by the real repository; 404 for unknown
+        novel ids. No X-Stub header.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+      responses:
+        "200":
+          description: TOC entries ordered by chapter_index.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TocResponse"
+              example:
+                novel_id: 1
+                chapters:
+                  - chapter_index: 1
+                    title: The Cold Road North
+                    scrape_status: SCRAPED
+                    summary_status: SUMMARIZED
+                  - chapter_index: 2
+                    title: The Iron Gate
+                    scrape_status: PENDING
+                    summary_status: PENDING
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/novels/{id}/check-chapters:
+    post:
+      operationId: checkNovelChapters
+      tags: [novels]
+      summary: Re-fetch the TOC, diff against DB, add new chapters and flag changed ones.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+      responses:
+        "200":
+          description: Diff summary of new and changed chapters.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckChaptersResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          description: TOC re-fetch failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/novels/check-all:
+    post:
+      operationId: checkAllNovels
+      tags: [novels]
+      summary: Check all registered novels for new or changed chapters.
+      responses:
+        "200":
+          description: Per-novel check results.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckAllNovelsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/novels/sample:
+    post:
+      operationId: createSampleNovel
+      tags: [novels]
+      summary: Add a sample novel with chapters and rich summaries for onboarding/testing.
+      responses:
+        "201":
+          description: Sample novel created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateSampleNovelResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/novels/{id}/ack-new-chapters:
+    post:
+      operationId: ackNewChapters
+      tags: [novels]
+      summary: Clear the new_chapters_count badge on a novel.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+      responses:
+        "200":
+          description: Acknowledged.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/scraper/adapters:
+    get:
+      operationId: listScraperAdapters
+      tags: [scrape]
+      summary: List all loaded site adapters (built-in and config-file).
+      responses:
+        "200":
+          description: Loaded scraper adapters and user config folder path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScraperAdaptersResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ------------------------------------------------------------------ scrape
+  /api/scrape:
+    post:
+      operationId: scrapeNovel
+      tags: [scrape]
+      summary: Scrape a chapter range (cached chapters are skipped).
+      description: >
+        REAL (Phase 1-A): runs scraper.runner.scrape_range synchronously.
+        Chapters already SCRAPED with non-empty cleaned text are skipped
+        with zero network traffic; a failed chapter is recorded
+        (error_code/error_message on the row and in `failures`) and never
+        aborts the run (see contracts/job-state-machine.md). Phase 2's job
+        runner calls scraper.runner.scrape_range directly instead of this
+        endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScrapeRequest"
+            example:
+              novel_id: 1
+              start_chapter_index: 1
+              end_chapter_index: 10
+      responses:
+        "200":
+          description: Range result with counts and per-chapter failure details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScrapeResponse"
+              example:
+                novel_id: 1
+                requested: 10
+                scraped: 8
+                skipped: 1
+                failed: 1
+                failures:
+                  - chapter_index: 7
+                    error_code: HTTP_404
+                    error_message: HTTP 404
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # ------------------------------------------------- summarizer (Phase 1-B)
+  /api/summarizer/limits:
+    get:
+      operationId: getSummarizerLimits
+      tags: [summaries]
+      summary: Anti-abuse guard usage vs. caps.
+      description: >
+        REAL (Phase 1-B): the current usage of the anti-abuse guard — daily
+        chat quota, cooldown counters, send counts, circuit-breaker state
+        and answer-cache size — against the configured caps of the
+        `summarizer.provider` settings row. Reflects the latest job run's
+        counters plus the persisted (restart-safe) daily quota.
+      responses:
+        "200":
+          description: Guard usage snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummarizerLimitsResponse"
+              example:
+                provider_name: user-custom-chat
+                url: https://user-ai-site.example.com
+                guard_active: true
+                quota_date: "2026-11-22"
+                min_interval_seconds: 20
+                cooldown_calls: 8
+                cooldown_seconds: 180
+                daily_quota: 40
+                chats_created_today: 3
+                quota_remaining: 37
+                sends_made: 12
+                chats_since_cooldown: 3
+                cooldowns_applied: 0
+                circuit_open: false
+                circuit_reason: null
+                consecutive_failures: 0
+                total_failures: 1
+                cache_entries: 4
+                cache_hits: 0
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/summarizer/doctor:
+    get:
+      operationId: getSummarizerDoctor
+      tags: [summaries]
+      summary: Diagnose the configured AI site's selectors.
+      description: >
+        REAL (Phase 1-B): opens the configured chat site in the dedicated
+        browser window, probes EVERY selector alternative of the
+        `summarizer.provider` settings row, reports which match and which
+        fail, and saves evidence artifacts (full-page screenshot + page
+        HTML) under the app data dir. Runs synchronously — a real browser
+        window opens while the request is in flight. Selectors break when
+        sites redesign; this is the tool that shows what changed.
+      responses:
+        "200":
+          description: Selector probe report with artifact paths.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummarizerDoctorReport"
+              example:
+                url: https://user-ai-site.example.com
+                provider_name: user-custom-chat
+                status: selectors_stale
+                message: "2 selector key(s) match nothing: send_button, stop_button. Inspect the saved screenshot/HTML and update the selectors in Settings."
+                logged_in: true
+                checks:
+                  - key: input
+                    selector: "textarea, [contenteditable='true']"
+                    alternatives:
+                      - selector: textarea
+                        match_count: 1
+                      - selector: "[contenteditable='true']"
+                        match_count: 0
+                    matched_selector: textarea
+                    match_count: 1
+                    visible: true
+                screenshot_path: C:/Users/me/AppData/Roaming/NovelSummary/artifacts/doctor-20261122-101500/doctor-101500.png
+                html_path: C:/Users/me/AppData/Roaming/NovelSummary/artifacts/doctor-20261122-101500/doctor-101500.html
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ------------------------------------------- summarizer (Phase 1-C)
+  /api/summarizer/provider-check:
+    get:
+      operationId: getSummarizerProviderCheck
+      tags: [settings]
+      summary: Quick provider config + URL reachability check.
+      description: >
+        REAL (Phase 1-C): lightweight settings-level doctor for the
+        `summarizer.provider` row. Check "config" validates the JSON shape
+        (name/url, required selectors, timing keys — the same validation as
+        PUT /api/settings); check "url_reachable" probes the configured URL
+        with httpx (HEAD, falling back to GET, 3 s timeout) — ANY HTTP
+        response counts as reachable. Always returns 200: failing checks are
+        reported in `checks` (ok=false + detail), never thrown. The
+        heavyweight browser-based selector doctor remains
+        GET /api/summarizer/doctor (SummarizerDoctorReport).
+      responses:
+        "200":
+          description: Check results (ok is true only when every check passed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummarizerDoctorResponse"
+              example:
+                ok: true
+                url: https://user-ai-site.example.com
+                checks:
+                  - name: config
+                    ok: true
+                    detail: provider config valid (user-custom-chat)
+                  - name: url_reachable
+                    ok: true
+                    detail: 200 in 231 ms
+                checked_at: "2026-11-22T00:00:00+00:00"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # -------------------------------------------------- summarizer (Phase 3)
+  /api/summarizer/reset-circuit:
+    post:
+      operationId: resetSummarizerCircuit
+      tags: [summaries]
+      summary: Manually close the circuit breaker.
+      description: >
+        REAL (Phase 3): calls reset_circuit() on the current anti-abuse
+        guard (the same process-wide guard GET /api/summarizer/limits
+        reports). Always answers 200 — never a 4xx — so the RateLimitPanel's
+        "endpoint unavailable" fallback only fires while the endpoint is
+        genuinely absent. reset=false + a reason means there was no guard
+        to reset (no active job has touched the summarizer yet).
+      responses:
+        "200":
+          description: Reset outcome.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetCircuitResponse"
+              example:
+                reset: true
+                reason: null
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/summarizer/false-alarm:
+    post:
+      operationId: summarizerFalseAlarm
+      tags: [summaries]
+      summary: One-click "this was a false alarm" for a limit-banner pause.
+      description: >
+        REAL (Round 1, additive): appends `pattern` to the provider's
+        quota_detect.ignore_patterns in the summarizer.provider settings row
+        (deduplicated, last 50 kept) and, when job_id is given, requests the
+        paused job's resume in the same call. Word-boundary matching means
+        the ignored phrase only suppresses region text containing it — the
+        limit detector never re-fires on it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FalseAlarmRequest"
+      responses:
+        "200":
+          description: Pattern ignored (and resume attempted when job_id given).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FalseAlarmResponse"
+        "422":
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # -------------------------------------------------------------------- jobs
+  /api/jobs:
+    post:
+      operationId: createJob
+      tags: [jobs]
+      summary: Create a scrape+summarize(+export) pipeline job.
+      description: >
+        REAL persist-only (Phase 1-B): validates the body (pydantic enforces
+        end >= start, both >= 1), verifies the novel exists (404 otherwise)
+        and persists a QUEUED job row. The runner that dequeues and executes
+        it (scrape → summarize → export) lands in Phase 2 per
+        contracts/job-state-machine.md; until then the row stays QUEUED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateJobRequest"
+            example:
+              novel_id: 1
+              start_chapter_index: 1
+              end_chapter_index: 10
+              output_mode: SUMMARY
+      responses:
+        "200":
+          description: "Job created and persisted (status QUEUED)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+              example:
+                id: 7
+                novel_id: 1
+                start_chapter_index: 1
+                end_chapter_index: 10
+                output_mode: SUMMARY
+                status: QUEUED
+                created_at: "2026-01-01 12:00:00"
+                updated_at: "2026-01-01 12:00:00"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    get:
+      operationId: listJobs
+      tags: [jobs]
+      summary: List jobs (queue view) with progress.
+      description: >
+        Phase 0 STUB (X-Stub: true): returns an empty list. Phase 1 wires
+        Repository.list_jobs() (newest first, chapters_total = range size,
+        chapters_done = SUMMARIZED within range) here.
+      responses:
+        "200":
+          description: "Queue snapshot (Phase 0: empty placeholder, X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobsResponse"
+              example:
+                jobs: []
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/jobs/{id}:
+    get:
+      operationId: getJob
+      tags: [jobs]
+      summary: Job detail with recent log lines.
+      description: >
+        Phase 0 REAL-LITE: repository-backed (job + newest 100 logs); 404
+        for unknown ids. No X-Stub header.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Job row plus its most recent log lines (newest first).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDetailResponse"
+              example:
+                job:
+                  id: 7
+                  novel_id: 1
+                  start_chapter_index: 1
+                  end_chapter_index: 10
+                  output_mode: SUMMARY
+                  status: SUMMARIZING
+                  current_chapter_index: 4
+                  current_phase: SUMMARIZING
+                  created_at: "2026-01-01 12:00:00"
+                  updated_at: "2026-01-01 12:04:30"
+                logs:
+                  - id: 31
+                    job_id: 7
+                    level: info
+                    message: "chapter 4 summarized (412 chars)"
+                    chapter_index: 4
+                    created_at: "2026-01-01 12:04:30"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/jobs/{id}/pause:
+    post:
+      operationId: pauseJob
+      tags: [jobs]
+      summary: Pause a running job.
+      description: >
+        Phase 0 STUB (X-Stub: true): acknowledges. Phase 1 signals the
+        runner, which finishes the in-flight chapter step before entering
+        PAUSED (see contracts/job-state-machine.md).
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: "Pause accepted (X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+              example:
+                ok: true
+                detail: pause accepted for job 7 (Phase 0 stub)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/jobs/{id}/resume:
+    post:
+      operationId: resumeJob
+      tags: [jobs]
+      summary: Resume a paused job.
+      description: >
+        Phase 0 STUB (X-Stub: true): acknowledges. Phase 1 returns the job
+        to the exact pre-pause phase (SCRAPING / SUMMARIZING / EXPORTING).
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: "Resume accepted (X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+              example:
+                ok: true
+                detail: resume accepted for job 7 (Phase 0 stub)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/jobs/{id}/cancel:
+    post:
+      operationId: cancelJob
+      tags: [jobs]
+      summary: Cancel a job (terminal).
+      description: >
+        Phase 0 STUB (X-Stub: true): acknowledges. Phase 1 marks the job
+        CANCELLED and stops the runner at the next step boundary.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: "Cancel accepted (X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+              example:
+                ok: true
+                detail: cancel accepted for job 7 (Phase 0 stub)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/jobs/{id}/retry-failed:
+    post:
+      operationId: retryJobFailed
+      tags: [jobs]
+      summary: Retry a FAILED job.
+      description: >
+        Phase 0 STUB (X-Stub: true): acknowledges. Phase 1 (legal from
+        FAILED only) re-enters SCRAPING when any chapter still needs
+        scraping, else SUMMARIZING; failed chapters are collected into new
+        batches (see contracts/batching-state-machine.md).
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: "Retry accepted (X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+              example:
+                ok: true
+                detail: retry-failed accepted for job 7 (Phase 0 stub)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  # ---------------------------------- durable job engine (Phase 3, additive)
+  /api/jobs/{id}/priority:
+    post:
+      operationId: setJobPriority
+      tags: [jobs]
+      summary: Reprioritize a queued job (higher runs first).
+      description: >
+        Durable engine (additive): writes jobs.priority. The scheduler
+        dequeues QUEUED rows ordered by priority DESC, id ASC. Terminal or
+        running jobs keep the value for history; it only affects the next
+        dequeue. 404 unknown job.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetJobPriorityRequest"
+            example:
+              priority: 10
+      responses:
+        "200":
+          description: The updated job row.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/jobs/reorder:
+    post:
+      operationId: reorderJobs
+      tags: [jobs]
+      summary: Reorder the queue (first id = next to run).
+      description: >
+        Durable engine (additive): assigns descending priorities to the given
+        QUEUED jobs in list order (first = highest). Unknown or non-QUEUED
+        ids are ignored. Returns the refreshed queue snapshot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReorderJobsRequest"
+            example:
+              job_ids: [9, 7, 8]
+      responses:
+        "200":
+          description: Queue snapshot after reordering.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/jobs/{id}/run-when-away:
+    post:
+      operationId: setRunWhenAway
+      tags: [jobs]
+      summary: Enable/disable "run when I'm away" for a job.
+      description: >
+        Durable engine (additive): while enabled, the job pauses on
+        human-input needs (login, captcha, browser blocked) instead of
+        failing, fires a desktop notification and waits for the user to
+        resume (see contracts/durable-jobs-amendment.md).
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunWhenAwayRequest"
+            example:
+              enabled: true
+      responses:
+        "200":
+          description: The updated job row.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/jobs/{id}/units:
+    get:
+      operationId: listJobUnits
+      tags: [jobs]
+      summary: Persisted per-chapter work units of a job.
+      description: >
+        Durable engine (additive): every job_chapters row (pending, scraping,
+        scraped, summarizing, done, failed, skipped), ascending by chapter
+        index. 404 unknown job.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Work units in chapter order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobWorkUnitsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/jobs/{id}/plan:
+    get:
+      operationId: getJobPlan
+      tags: [jobs]
+      summary: Quota-planner estimate (chapters/day, finish date).
+      description: >
+        Durable engine (additive): derives seconds per chapter from the
+        active provider's timing profile, converts the daily chat quota into
+        chapters per day and returns an estimated finish timestamp. The queue
+        shows it as the job's ETA.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Planner estimate.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobPlanResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/jobs/resume-interrupted:
+    post:
+      operationId: resumeInterruptedJobs
+      tags: [jobs]
+      summary: Resume every interrupted job (startup recovery offer).
+      description: >
+        Durable engine (additive): resumes every INTERRUPTED job at its exact
+        stored phase/chapter. Jobs that cannot be resumed are reported in
+        `skipped` with their id. Also returned by the startup banner.
+      responses:
+        "200":
+          description: Which jobs were resumed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResumeInterruptedResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/errors/catalog:
+    get:
+      operationId: getErrorCatalog
+      tags: [system]
+      summary: Typed error taxonomy (message + suggested fix per code).
+      description: >
+        Durable engine (additive): every error code the engine can surface,
+        with its user-facing message, one suggested fix and whether a human
+        step is required. The UI renders this table verbatim.
+      responses:
+        "200":
+          description: Error catalog.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorCatalogResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/events:
+    get:
+      operationId: streamEvents
+      tags: [system]
+      summary: Server-Sent Events stream (job progress, chapters, logs).
+      description: >
+        Durable engine (additive): text/event-stream. The first event is a
+        `snapshot` carrying every job; then `job_update` (full JobWithProgress
+        row), `job_log` (new log line), `chapter_update` (work unit) and a
+        `heartbeat` comment every 15 s. Authentication uses the same bearer
+        token but may also be passed as `?token=` because EventSource cannot
+        set headers. Clients reconnect with backoff after a drop.
+      parameters:
+        - name: token
+          in: query
+          required: false
+          description: Bearer token (header also accepted).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Event stream (text/event-stream).
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/exports:
+    get:
+      operationId: listExports
+      tags: [exports]
+      summary: Export history (per job or the whole library).
+      description: >
+        REAL (Phase 2-B): lists export rows enriched with file-serving
+        metadata (ExportFile). With `job_id`, that job's export history
+        (404 when the job is unknown); without it, every export in the
+        library. Newest first (id DESC).
+      parameters:
+        - name: job_id
+          in: query
+          required: false
+          description: Restrict the list to one job's exports.
+          schema:
+            type: integer
+            minimum: 1
+          example: 7
+      responses:
+        "200":
+          description: Exports newest first with file metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportListResponse"
+              example:
+                exports:
+                  - id: 3
+                    job_id: 7
+                    format: EPUB
+                    content_mode: SUMMARY
+                    file_path: C:/Apps/novel/exports/rebirth-j7-20260101-121000.epub
+                    file_name: rebirth-j7-20260101-121000.epub
+                    size_bytes: 48213
+                    content_type: application/epub+zip
+                    exists: true
+                    created_at: "2026-01-01 12:10:00"
+                total: 1
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createExport
+      tags: [exports]
+      summary: Generate an EPUB/PDF/TXT export for a job.
+      description: >
+        Phase 0 STUB (X-Stub: true): echoes a placeholder Export row
+        (id=0, file_path "TODO: Phase 1"). EPUB/PDF/TXT generation arrives
+        in Phase 1 (agent C).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateExportRequest"
+            example:
+              job_id: 7
+              format: EPUB
+              content_mode: SUMMARY
+      responses:
+        "200":
+          description: "Export generated (Phase 0: placeholder, X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportResponse"
+              example:
+                export:
+                  id: 0
+                  job_id: 7
+                  format: EPUB
+                  content_mode: SUMMARY
+                  file_path: "TODO: Phase 1"
+                  created_at: "2026-01-01 12:00:00"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/exports/preview:
+    post:
+      operationId: previewExport
+      tags: [exports]
+      summary: Generate an HTML preview for an export before generating the full file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportPreviewRequest"
+      responses:
+        "200":
+          description: Formatted HTML preview.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportPreviewResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/exports/tasks:
+    post:
+      operationId: startExportTask
+      tags: [exports]
+      summary: Start a non-blocking export task.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateExportRequest"
+      responses:
+        "200":
+          description: Export task created and started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportTaskResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/exports/tasks/{task_id}:
+    get:
+      operationId: getExportTask
+      tags: [exports]
+      summary: Get the current progress and status of an export task.
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Current task status and progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportTaskResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/exports/tasks/{task_id}/cancel:
+    post:
+      operationId: cancelExportTask
+      tags: [exports]
+      summary: Cancel a running export task.
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Export task cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportTaskResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/exports/{export_id}/file:
+    get:
+      operationId: getExportFile
+      tags: [exports]
+      summary: Stream a generated export artifact.
+      description: >
+        REAL (Phase 2-B): resolves the export row's file inside the exports
+        directory, guards against path traversal (a row whose stored path
+        escapes `<db dir>/exports` answers 404 without leaking the path),
+        and streams the bytes with the correct Content-Type
+        (application/epub+zip | application/pdf | text/plain; charset=utf-8)
+        and a Content-Disposition attachment header carrying file_name.
+        404 for unknown export ids and for artifacts missing on disk.
+      parameters:
+        - name: export_id
+          in: path
+          required: true
+          description: Export row id.
+          schema:
+            type: integer
+            minimum: 1
+          example: 3
+      responses:
+        "200":
+          description: The artifact's bytes.
+          content:
+            application/epub+zip:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/plain:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown export id, file missing on disk, or the stored
+            path escapes the exports directory.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                detail: export file is missing on disk
+
+  # --------------------------------------------------------------- summaries
+  /api/summaries/{novel_id}/{chapter_index}:
+    get:
+      operationId: getChapterSummary
+      tags: [summaries]
+      summary: The stored summary of one chapter.
+      description: >
+        Phase 0 REAL-LITE: repository-backed; 404 when the chapter row is
+        unknown. A chapter that exists but is not summarized yet yields
+        summary_text "" and summarized_at null. No X-Stub header.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+        - name: chapter_index
+          in: path
+          required: true
+          description: 1-based chapter index within the novel.
+          schema:
+            type: integer
+            minimum: 1
+          example: 4
+      responses:
+        "200":
+          description: Chapter summary (possibly empty when not yet summarized).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryResponse"
+              example:
+                novel_id: 1
+                chapter_index: 4
+                title: The Iron Gate
+                summary_text: Lin Feng breaches the iron gate and meets the elder.
+                summarized_at: "2026-01-01 12:04:30"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ------------------------------------------------------------------ search
+  /api/search:
+    get:
+      operationId: searchChapters
+      tags: [search]
+      summary: FTS5 full-text search over title, summary and cleaned text.
+      description: >
+        REAL (Phase 2-B upgrade): backed by Repository.search_chapters();
+        snippets mark hits with <mark>...</mark> (column 2 = cleaned_text)
+        and every hit carries a bm25 rank `score` (negated so HIGHER is
+        better — results are score-ordered, ties broken by novel then
+        chapter index). Queries shorter than 2 characters return 200 with
+        an empty result list (the UI debounces; a single character is not
+        worth an FTS round trip). Malformed FTS5 queries degrade to zero
+        hits rather than an error.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: FTS5 MATCH expression.
+          schema:
+            type: string
+            minLength: 1
+          example: iron gate
+        - name: novel_id
+          in: query
+          required: false
+          description: Restrict hits to one novel.
+          schema:
+            type: integer
+          example: 1
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of hits (debounce-friendly default).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+          example: 20
+      responses:
+        "200":
+          description: Score-ranked hits (best match first).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+              example:
+                query: iron gate
+                novel_id: 1
+                results:
+                  - chapter_id: 12
+                    novel_id: 1
+                    chapter_index: 2
+                    chapter_title: The Iron Gate
+                    snippet: "the <mark>iron gate</mark> groaned open"
+                    score: 1.7986
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+
+  # ------------------------------------------------------------------ reader
+  # v3 (additive): the in-app reader's data surface — original chapter
+  # content, per-mode reading progress, bookmarks/highlights/notes.
+  /api/chapters/{novel_id}/{chapter_index}:
+    get:
+      operationId: getChapterContent
+      tags: [reader]
+      summary: Original scraped text of one chapter (reader Original pane).
+      description: >
+        REAL (v3 additive): returns the chapter's cleaned_text with its
+        title and word count. 404 for unknown chapters AND for chapters
+        with no cleaned text (never scraped / scrape failed) — the reader
+        shows its friendly empty state for both.
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: chapter_index
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: The chapter's original text.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChapterContentResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown chapter, or its original text is not available.
+
+  /api/reader/progress/{novel_id}:
+    get:
+      operationId: getReadingProgress
+      tags: [reader]
+      summary: All stored reading positions of a novel (most recent first).
+      description: >
+        REAL (v3 additive): every (chapter, reading_mode) position with the
+        scroll/page fraction, plus `last` — the most recently updated row —
+        for the "continue where you left off" flow. Positions are
+        independent per reading mode (schema v3).
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Positions plus the most recent one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReaderProgressResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      operationId: putReadingProgress
+      tags: [reader]
+      summary: Upsert one pane's reading position for a chapter.
+      description: >
+        REAL (v3 additive): stores/refreshes one (chapter, reading_mode)
+        position. `position` is the scroll/page fraction in [0, 1] and is
+        clamped. Returns the novel's refreshed progress list.
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertReadingProgressRequest"
+      responses:
+        "200":
+          description: Updated progress list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReaderProgressResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/reader/annotations:
+    get:
+      operationId: listReaderAnnotations
+      tags: [reader]
+      summary: Saved bookmarks/highlights/notes of a novel.
+      description: >
+        REAL (v3 additive): ordered by chapter then anchor position; scoped
+        to one chapter when `chapter_index` is given. Feeds the reader's
+        annotations collection drawer.
+      parameters:
+        - name: novel_id
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: chapter_index
+          in: query
+          required: false
+          schema: { type: integer }
+      responses:
+        "200":
+          description: The annotation list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReaderAnnotationListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createReaderAnnotation
+      tags: [reader]
+      summary: Save one bookmark / highlight / note.
+      description: >
+        REAL (v3 additive): highlights carry start_offset/end_offset into
+        the pane's plain text plus the verbatim excerpt (422 when missing
+        or inverted); bookmarks and notes carry a position fraction. The
+        chapter row must exist (404 otherwise).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateReaderAnnotationRequest"
+      responses:
+        "201":
+          description: The created annotation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReaderAnnotation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown chapter.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/reader/annotations/{annotation_id}:
+    put:
+      operationId: updateReaderAnnotation
+      tags: [reader]
+      summary: Edit one annotation's color or note text.
+      description: >
+        REAL (v3 additive): partial update — omitted fields keep their
+        stored value. 404 for an unknown id.
+      parameters:
+        - name: annotation_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateReaderAnnotationRequest"
+      responses:
+        "200":
+          description: The updated annotation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReaderAnnotation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown annotation.
+    delete:
+      operationId: deleteReaderAnnotation
+      tags: [reader]
+      summary: Remove one annotation.
+      description: >
+        REAL (v3 additive): 200 with `deleted: false` for an unknown id
+        (deleting twice is a no-op ack).
+      parameters:
+        - name: annotation_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Deletion report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  # ---------------------------------------------------------------- settings
+  /api/settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      summary: List all settings.
+      description: >
+        Phase 0 REAL-LITE: repository-backed; includes the seeded
+        "summarizer.provider" row (mirrors contracts/summarizer-config.json).
+        No X-Stub header.
+      responses:
+        "200":
+          description: Every settings row ordered by key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsResponse"
+              example:
+                settings:
+                  - key: summarizer.provider
+                    value: '{"name":"user-custom-chat","url":"https://user-ai-site.example.com"}'
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    put:
+      operationId: updateSetting
+      tags: [settings]
+      summary: Upsert one setting.
+      description: >
+        Phase 0: the UPSERT write through Repository.set_setting() is real,
+        but the endpoint remains marked X-Stub: true because Phase 1
+        completes it with a key allowlist and JSON-value validation against
+        contracts/summarizer-config.json.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSettingRequest"
+            example:
+              key: summarizer.provider
+              value: '{"name":"user-custom-chat","url":"https://user-ai-site.example.com"}'
+      responses:
+        "200":
+          description: "The stored setting after the upsert (X-Stub: true)."
+          headers:
+            X-Stub:
+              $ref: "#/components/headers/XStub"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Setting"
+              example:
+                key: summarizer.provider
+                value: '{"name":"user-custom-chat","url":"https://user-ai-site.example.com"}'
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  # -------------------------------------------------------------------------
+  # Reader v4 additions (additive; no v1 endpoint changed shape)
+  # -------------------------------------------------------------------------
+
+  /api/reader/last:
+    get:
+      operationId: getReaderLastSession
+      tags: [reader]
+      summary: Most recent reading position across all novels.
+      description: >
+        Backs the launch behaviour: the app restores the last reading
+        position and opens the reader there. 200 with `session: null` on a
+        fresh install — never 404.
+      responses:
+        "200":
+          description: The most recent session, or null.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReaderLastSessionResponse"
+              example:
+                session:
+                  novel_id: 1
+                  novel_title: Rebirth of the Ledger
+                  chapter_index: 64
+                  reading_mode: summary
+                  updated_at: "2026-01-01 12:00:00"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/novels/{id}/cover:
+    get:
+      operationId: getNovelCover
+      tags: [novels]
+      summary: The stored cover image bytes (authenticated).
+      description: >
+        Served through the authenticated API (not a static path) so the
+        image endpoint obeys the same token rule as every other route. 404
+        when the novel has no cover or its file vanished.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+      responses:
+        "200":
+          description: The cover image (JPEG/PNG/WebP/GIF).
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/summaries/{novel_id}/{chapter_index}/refresh:
+    post:
+      operationId: refreshChapterSummary
+      tags: [summaries]
+      summary: (Re-)summarize one chapter from the reader.
+      description: >
+        Persists a real job with `origin: reader` (the runner executes it and
+        skips EXPORTING for reader-origin jobs). `force` clears the in-memory
+        answer cache first so an unchanged chapter is not served from cache.
+        An already-running job covering the chapter is reused. 404 unknown
+        novel/chapter; 422 when the chapter has no source URL or is SKIPPED.
+      parameters:
+        - $ref: "#/components/parameters/NovelId"
+        - name: chapter_index
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshChapterRequest"
+            example:
+              force: true
+      responses:
+        "200":
+          description: The created (or reused) job.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshChapterResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/summarizer/presets:
+    get:
+      operationId: listProviderPresets
+      tags: [summarizer]
+      summary: Built-in and user provider presets, with the applied one flagged.
+      responses:
+        "200":
+          description: Every preset plus the applied id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderPresetListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: saveProviderPreset
+      tags: [summarizer]
+      summary: Snapshot the CURRENT provider config as a user preset.
+      description: 422 for a malformed id; 409 when the id already exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, name]
+              properties:
+                id:
+                  type: string
+                  example: my-chat
+                name:
+                  type: string
+                  example: My chat provider
+      responses:
+        "201":
+          description: The updated preset list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderPresetListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/summarizer/presets/{preset_id}:
+    put:
+      operationId: updateProviderPreset
+      tags: [summarizer]
+      summary: Replace a USER preset's config (built-ins are immutable, 409).
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderPreset"
+      responses:
+        "200":
+          description: The updated preset list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderPresetListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      operationId: deleteProviderPreset
+      tags: [summarizer]
+      summary: Delete a USER preset (the applied config stays untouched).
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The updated preset list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderPresetListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/summarizer/presets/{preset_id}/apply:
+    post:
+      operationId: applyProviderPreset
+      tags: [summarizer]
+      summary: Write a preset into summarizer.provider (the engine's only input).
+      description: >
+        409 while any summarization job is running: one run must stay on one
+        site. 404 unknown preset.
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The stored summarizer.provider row.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Setting"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/tts/voices:
+    get:
+      operationId: getTtsVoices
+      tags: [tts]
+      summary: Neural voice catalogue (Edge short-names).
+      description: >
+        Never 500s: a failed live fetch returns the curated static list with
+        `online: false` and `engine: unavailable` when edge-tts is missing.
+      responses:
+        "200":
+          description: Voices and engine availability.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TtsVoicesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/tts/speak:
+    post:
+      operationId: speakTts
+      tags: [tts]
+      summary: Synthesize one sentence to MP3.
+      description: >
+        422 for empty text; 502 when synthesis fails (the reader then falls
+        back to the OS voices for that sentence).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TtsSpeakRequest"
+            example:
+              text: The hero crossed the river at dawn.
+              voice: en-US-AriaNeural
+              rate: 1
+      responses:
+        "200":
+          description: MP3 audio bytes.
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "502":
+          description: The engine or network could not synthesize the clip.
+
+  /api/jobs/{id}/steps:
+    get:
+      operationId: getJobAutomationSteps
+      tags: [jobs]
+      summary: Last 20 automation steps recorded for a job.
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Latest automation steps (newest first).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobAutomationStepsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/summarizer/health:
+    get:
+      operationId: getSummarizerHealth
+      tags: [summarizer]
+      summary: Provider health metrics (last doctor result, success rate, avg response time).
+      responses:
+        "200":
+          description: Health records for known provider profiles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderHealthListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/summarizer/doctor/accept:
+    post:
+      operationId: acceptDoctorSelectors
+      tags: [summarizer]
+      summary: Apply proposed selectors from Doctor v2 onto the active provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptDoctorSelectorsRequest"
+      responses:
+        "200":
+          description: Updated summarizer.provider setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Setting"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/summarizer/presets/{preset_id}/duplicate:
+    post:
+      operationId: duplicateProviderPreset
+      tags: [summarizer]
+      summary: Duplicate any built-in or user provider preset into a new editable profile.
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DuplicatePresetRequest"
+      responses:
+        "201":
+          description: Updated preset list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderPresetListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/summarizer/presets/{preset_id}/export:
+    get:
+      operationId: exportProviderPreset
+      tags: [summarizer]
+      summary: Export a provider preset/profile as JSON.
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ProviderProfile JSON payload.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/summarizer/presets/import:
+    post:
+      operationId: importProviderPreset
+      tags: [summarizer]
+      summary: Import a ProviderProfile JSON payload into user presets.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportPresetRequest"
+      responses:
+        "201":
+          description: Updated preset list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderPresetListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/novels/{novel_id}/glossary:
+    get:
+      operationId: listNovelGlossary
+      tags: [novels]
+      summary: Glossary terms of a novel (user-written and auto-extracted).
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Glossary terms.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlossaryTermsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: upsertNovelGlossaryTerm
+      tags: [novels]
+      summary: Add or update a user-written glossary term (opt-in glossary).
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserGlossaryTermRequest"
+      responses:
+        "200":
+          description: Stored term.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GlossaryTerm"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/novels/{novel_id}/glossary/{term}:
+    delete:
+      operationId: deleteNovelGlossaryTerm
+      tags: [novels]
+      summary: Delete a glossary term.
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: term
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AckResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/prompts/presets:
+    get:
+      operationId: listSummaryPresets
+      tags: [summaries]
+      summary: Named summary presets (with user customizations).
+      description: >
+        Phase 4 (additive): the seven built-in presets plus any edited
+        template. `variables` lists the render placeholders; `output_contract`
+        is the strict delimited reply format every preset appends.
+      responses:
+        "200":
+          description: Preset list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryPresetsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/prompts/presets/{preset_id}:
+    put:
+      operationId: updateSummaryPreset
+      tags: [summaries]
+      summary: Customize one preset template (or reset with the built-in text).
+      description: >
+        Phase 4 (additive): the template must use at least one of
+        `{title}`/`{index}` and may use `{text}`. Unknown variables are a 422.
+      parameters:
+        - name: preset_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSummaryPresetRequest"
+      responses:
+        "200":
+          description: Updated preset.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryPreset"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/prompts/preview:
+    post:
+      operationId: previewSummaryPrompt
+      tags: [summaries]
+      summary: Render a preset against sample text (live preview, no AI call).
+      responses:
+        "200":
+          description: Rendered prompt.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresetPreviewResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/prompts/stats:
+    get:
+      operationId: getPresetStats
+      tags: [summaries]
+      summary: Local thumbs-up/down stats per preset (which preset works best).
+      responses:
+        "200":
+          description: Preset stats.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresetStatsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/novels/{novel_id}/quality:
+    get:
+      operationId: getNovelQualitySettings
+      tags: [novels]
+      summary: Per-novel preset, language, length target and glossary/batch flags.
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Quality settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NovelQualitySettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: updateNovelQualitySettings
+      tags: [novels]
+      summary: Partial update of the per-novel quality settings.
+      parameters:
+        - name: novel_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNovelQualitySettingsRequest"
+      responses:
+        "200":
+          description: Updated settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NovelQualitySettings"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/summaries/chapters/{chapter_id}/versions:
+    get:
+      operationId: listSummaryVersions
+      tags: [summaries]
+      summary: Version history of one chapter summary (newest first).
+      parameters:
+        - name: chapter_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Version history.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryVersionsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/summaries/chapters/{chapter_id}/regenerate:
+    post:
+      operationId: regenerateChapterSummary
+      tags: [summaries]
+      summary: Regenerate one chapter with another preset (or restore a version).
+      description: >
+        Phase 4 (additive): enqueues a reader-origin single-chapter job with
+        the requested preset. The current summary stays active and is stored
+        as a version until the new one succeeds. `restore_version` reactivates
+        a stored version without calling the AI.
+      parameters:
+        - name: chapter_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegenerateSummaryRequest"
+      responses:
+        "200":
+          description: Queued job (or restored version).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegenerateSummaryResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/summaries/chapters/{chapter_id}/feedback:
+    post:
+      operationId: setChapterFeedback
+      tags: [summaries]
+      summary: Thumbs up/down for the active summary (feeds preset stats).
+      parameters:
+        - name: chapter_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SummaryFeedbackRequest"
+      responses:
+        "200":
+          description: Stored feedback.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SummaryVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+# ===========================================================================
+# Components
+# ===========================================================================
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Startup token printed in the NOVEL_SUMMARY_HANDSHAKE stdout line;
+        sent as "Authorization: Bearer <token>".
+
+  headers:
+    XStub:
+      description: >
+        Phase 0 placeholder response; the real implementation arrives in
+        Phase 1.
+      schema:
+        type: string
+        enum: ["true"]
+        example: "true"
+
+  parameters:
+    NovelId:
+      name: id
+      in: path
+      required: true
+      description: Novel id.
+      schema:
+        type: integer
+        minimum: 1
+      example: 1
+    JobId:
+      name: id
+      in: path
+      required: true
+      description: Job id.
+      schema:
+        type: integer
+        minimum: 1
+      example: 7
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: Missing or invalid bearer token
+    NotFound:
+      description: The referenced resource does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: novel 999 not found
+    Conflict:
+      description: Duplicate resource (e.g. source_url already registered).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: a novel with this source_url already exists
+    ValidationError:
+      description: Request body/query failed validation (FastAPI/pydantic).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            detail: end_chapter_index must be >= start_chapter_index
+
+  # --------------------------------------------------------------- schemas
+  schemas:
+    # ----- enums (wire format; identical to entities.py / entities.ts) -----
+    ScrapeStatus:
+      type: string
+      description: Per-chapter scraping outcome.
+      enum: [PENDING, SCRAPED, FAILED, SKIPPED]
+    SummaryStatus:
+      type: string
+      description: Per-chapter summarization outcome.
+      enum: [PENDING, SUMMARIZED, FAILED, SKIPPED]
+    JobStatus:
+      type: string
+      description: >
+        Job pipeline state (see contracts/job-state-machine.md). INTERRUPTED
+        (additive, durable engine) means the sidecar stopped mid-run; it is
+        non-terminal and resumable exactly like PAUSED.
+      enum: [QUEUED, SCRAPING, SUMMARIZING, EXPORTING, DONE, PAUSED, FAILED, CANCELLED, INTERRUPTED, NEEDS_ATTENTION]
+    JobWorkUnitState:
+      type: string
+      description: >
+        Per-chapter work-unit state (additive, durable engine):
+        pending -> claimed -> scraping -> scraped -> summarizing -> done, with failed and
+        skipped as the other terminal outcomes.
+      enum: [pending, claimed, scraping, scraped, summarizing, done, failed, skipped]
+    OutputMode:
+      type: string
+      description: What a job produces for each chapter.
+      enum: [SUMMARY, ORIGINAL, BOTH]
+    ExportFormat:
+      type: string
+      enum: [EPUB, PDF, TXT, MARKDOWN, HTML]
+    ContentMode:
+      type: string
+      description: Which text an export contains.
+      enum: [SUMMARY, ORIGINAL, BOTH]
+    JobLogLevel:
+      type: string
+      description: Severity of a job log line.
+      enum: [info, warn, error]
+
+    # ----- row models (mirror the SQLite tables 1:1) -----
+    Novel:
+      type: object
+      required: [id, title, source_url, language, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 1
+        title:
+          type: string
+          example: Rebirth of the Ledger
+        author:
+          type: [string, "null"]
+          example: Anonymous
+        source_url:
+          type: string
+          example: https://example.com/novel/rebirth
+        cover_path:
+          type: [string, "null"]
+          example: null
+        language:
+          type: string
+          example: en
+        created_at:
+          type: string
+          example: "2026-01-01 12:00:00"
+        updated_at:
+          type: string
+          example: "2026-01-01 12:00:00"
+
+    Chapter:
+      type: object
+      required: [id, novel_id, chapter_index, scrape_status, summary_status]
+      properties:
+        id:
+          type: integer
+          example: 12
+        novel_id:
+          type: integer
+          example: 1
+        chapter_index:
+          type: integer
+          description: 1-based position within the novel.
+          example: 2
+        title:
+          type: [string, "null"]
+          example: The Iron Gate
+        source_url:
+          type: [string, "null"]
+          example: https://example.com/novel/rebirth/2
+        raw_html_path:
+          type: [string, "null"]
+          example: null
+        cleaned_text:
+          type: [string, "null"]
+          example: the iron gate groaned open
+        word_count:
+          type: [integer, "null"]
+          example: 2140
+        scrape_status:
+          $ref: "#/components/schemas/ScrapeStatus"
+        summary_status:
+          $ref: "#/components/schemas/SummaryStatus"
+        summary_text:
+          type: [string, "null"]
+          example: Lin Feng breaches the iron gate and meets the elder.
+        summarized_at:
+          type: [string, "null"]
+          example: "2026-01-01 12:04:30"
+        error_code:
+          type: [string, "null"]
+          example: HTTP_404
+        error_message:
+          type: [string, "null"]
+          example: upstream returned 404
+        volume:
+          type: [string, "null"]
+          example: Volume 1
+        toc_changed:
+          type: boolean
+          default: false
+        quality_flag:
+          type: [string, "null"]
+          example: TOO_SHORT
+
+    Job:
+      type: object
+      required: [id, novel_id, start_chapter_index, end_chapter_index, output_mode, status, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 7
+        novel_id:
+          type: integer
+          example: 1
+        start_chapter_index:
+          type: integer
+          minimum: 1
+          example: 1
+        end_chapter_index:
+          type: integer
+          minimum: 1
+          example: 10
+        output_mode:
+          $ref: "#/components/schemas/OutputMode"
+        status:
+          allOf:
+            - $ref: "#/components/schemas/JobStatus"
+          default: QUEUED
+        current_chapter_index:
+          type: [integer, "null"]
+          description: Chapter the runner is working on (runner-written).
+          example: 4
+        current_phase:
+          type: [string, "null"]
+          description: Phase to re-enter on resume (runner-written); see contracts/job-state-machine.md.
+          example: SUMMARIZING
+        error_message:
+          type: [string, "null"]
+          example: null
+        created_at:
+          type: string
+          example: "2026-01-01 12:00:00"
+        updated_at:
+          type: string
+          example: "2026-01-01 12:04:30"
+        origin:
+          type: [string, "null"]
+          enum: [job, reader, null]
+          description: >
+            Reader v4 (additive): `reader` for jobs created by the reader's
+            re-summarize button. The runner skips EXPORTING for those and the
+            Queue labels them as reader jobs. `job` (or null on older rows) is
+            the normal path.
+          example: reader
+        priority:
+          type: integer
+          description: >
+            Durable engine (additive): queue priority, higher runs first;
+            ties break on the lowest job id. Default 0.
+          example: 0
+        run_when_away:
+          type: boolean
+          description: >
+            Durable engine (additive): pause on human-input needs (login,
+            captcha) and wait for the user instead of failing.
+          default: false
+        resume_after:
+          type: [string, "null"]
+          description: >
+            Durable engine (additive): UTC timestamp before which the
+            auto-resume scheduler must not wake this paused job.
+          example: null
+
+    Export:
+      type: object
+      required: [id, job_id, format, content_mode, file_path, created_at]
+      properties:
+        id:
+          type: integer
+          example: 3
+        job_id:
+          type: integer
+          example: 7
+        format:
+          $ref: "#/components/schemas/ExportFormat"
+        content_mode:
+          $ref: "#/components/schemas/ContentMode"
+        file_path:
+          type: string
+          example: C:/Apps/novel/exports/rebirth-summary.epub
+        created_at:
+          type: string
+          example: "2026-01-01 12:10:00"
+
+    GlossaryTerm:
+      type: object
+      description: Consistency memory (characters, places, items, concepts).
+      required: [id, novel_id, term, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 5
+        novel_id:
+          type: integer
+          example: 1
+        term:
+          type: string
+          example: Lin Feng
+        definition:
+          type: [string, "null"]
+          example: Protagonist, sword cultivator of the Azure Peak sect.
+        term_type:
+          type: [string, "null"]
+          description: character | place | item | concept (free text).
+          example: character
+        first_seen_chapter:
+          type: [integer, "null"]
+          example: 1
+        updated_at:
+          type: string
+          example: "2026-01-01 12:04:30"
+
+    JobLog:
+      type: object
+      required: [id, job_id, level, message, created_at]
+      properties:
+        id:
+          type: integer
+          example: 31
+        job_id:
+          type: integer
+          example: 7
+        level:
+          $ref: "#/components/schemas/JobLogLevel"
+        message:
+          type: string
+          example: "chapter 4 summarized (412 chars)"
+        chapter_index:
+          type: [integer, "null"]
+          example: 4
+        created_at:
+          type: string
+          example: "2026-01-01 12:04:30"
+
+    Setting:
+      type: object
+      description: Key/value row; value is a JSON-encoded string.
+      required: [key, value]
+      properties:
+        key:
+          type: string
+          example: summarizer.provider
+        value:
+          type: string
+          example: '{"name":"user-custom-chat","url":"https://user-ai-site.example.com"}'
+
+    ReadingProgress:
+      type: object
+      description: In-app reader position per novel/chapter (schema mirror; no Phase 0 endpoint exposes it).
+      required: [id, novel_id, chapter_index, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 9
+        novel_id:
+          type: integer
+          example: 1
+        chapter_index:
+          type: integer
+          example: 42
+        position:
+          type: number
+          default: 0
+          example: 0.75
+        updated_at:
+          type: string
+          example: "2026-01-01 12:30:00"
+
+    # ----- composite / view models -----
+    NovelWithProgress:
+      allOf:
+        - $ref: "#/components/schemas/Novel"
+        - type: object
+          required: [total_chapters, summarized_chapters, failed_chapters]
+          properties:
+            total_chapters:
+              type: integer
+              description: Rows in the chapters table for this novel.
+              example: 120
+            summarized_chapters:
+              type: integer
+              description: Chapters with summary_status = SUMMARIZED.
+              example: 64
+            failed_chapters:
+              type: integer
+              description: Chapters with summary_status = FAILED or scrape_status = FAILED.
+              example: 2
+            new_chapters_count:
+              type: integer
+              default: 0
+              description: New chapters found during the latest TOC update check.
+              example: 3
+            last_checked_at:
+              type: [string, "null"]
+              example: "2026-11-26 12:00:00"
+
+    JobWithProgress:
+      allOf:
+        - $ref: "#/components/schemas/Job"
+        - type: object
+          required: [chapters_total, chapters_done]
+          properties:
+            novel_title:
+              type: [string, "null"]
+              example: Rebirth of the Ledger
+            chapters_total:
+              type: integer
+              description: Requested range size (end - start + 1).
+              example: 10
+            chapters_done:
+              type: integer
+              description: Chapters with summary_status = SUMMARIZED within the range.
+              example: 6
+            units_done:
+              type: integer
+              description: >
+                Durable engine (additive): work units in a terminal state
+                (done, failed or skipped).
+              example: 7
+            units_total:
+              type: integer
+              description: >
+                Durable engine (additive) — persisted work units.
+              example: 10
+
+    JobWorkUnit:
+      type: object
+      description: One persisted per-chapter work unit (durable engine).
+      required: [job_id, novel_id, chapter_index, state, updated_at]
+      properties:
+        job_id:
+          type: integer
+          example: 7
+        novel_id:
+          type: integer
+          example: 1
+        chapter_index:
+          type: integer
+          example: 4
+        state:
+          $ref: "#/components/schemas/JobWorkUnitState"
+        attempts:
+          type: integer
+          default: 0
+          example: 1
+        error_code:
+          type: [string, "null"]
+          example: EXTRACT_TIMEOUT
+        error_message:
+          type: [string, "null"]
+          example: "timeout: no stable response within 120 s"
+        started_at:
+          type: [string, "null"]
+          example: "2026-01-01 12:01:00"
+        finished_at:
+          type: [string, "null"]
+          example: "2026-01-01 12:01:40"
+        updated_at:
+          type: string
+          example: "2026-01-01 12:01:40"
+
+    JobWorkUnitsResponse:
+      type: object
+      required: [job_id, units]
+      properties:
+        job_id:
+          type: integer
+          example: 7
+        units:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobWorkUnit"
+
+    JobPlanResponse:
+      type: object
+      description: Quota-planner estimate for one job.
+      required: [job_id]
+      properties:
+        job_id:
+          type: integer
+          example: 7
+        chapters_total:
+          type: integer
+          example: 40
+        chapters_remaining:
+          type: integer
+          example: 17
+        chapters_per_day:
+          type: integer
+          example: 120
+        seconds_per_chapter:
+          type: integer
+          example: 52
+        estimated_seconds_remaining:
+          type: [integer, "null"]
+          example: 884
+        estimated_finish_at:
+          type: [string, "null"]
+          example: "2026-01-01T12:30:00+00:00"
+        daily_quota:
+          type: integer
+          example: 0
+        quota_remaining_today:
+          type: integer
+          example: 0
+        auto_resume:
+          type: boolean
+          example: true
+        notes:
+          type: array
+          items:
+            type: string
+
+    ErrorInfo:
+      type: object
+      description: One row of the typed error taxonomy.
+      required: [code, title, message, suggested_fix]
+      properties:
+        code:
+          type: string
+          example: login_required
+        title:
+          type: string
+          example: Sign-in required
+        message:
+          type: string
+          example: The AI chat site is showing its logged-out state.
+        suggested_fix:
+          type: string
+          example: Sign in inside the browser window, then resume the job.
+        human_action_required:
+          type: boolean
+          example: true
+        level:
+          $ref: "#/components/schemas/JobLogLevel"
+
+    ErrorCatalogResponse:
+      type: object
+      required: [errors]
+      properties:
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ErrorInfo"
+
+    SetJobPriorityRequest:
+      type: object
+      required: [priority]
+      properties:
+        priority:
+          type: integer
+          minimum: -1000
+          maximum: 1000
+          example: 10
+
+    ReorderJobsRequest:
+      type: object
+      required: [job_ids]
+      properties:
+        job_ids:
+          type: array
+          items:
+            type: integer
+          example: [9, 7, 8]
+
+    RunWhenAwayRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          default: true
+
+    ResumeInterruptedResponse:
+      type: object
+      required: [resumed, skipped]
+      properties:
+        resumed:
+          type: array
+          items:
+            type: integer
+          example: [7]
+        skipped:
+          type: array
+          items:
+            type: integer
+          example: []
+        detail:
+          type: string
+          example: "resumed 1 interrupted job"
+
+    TocEntry:
+      type: object
+      required: [chapter_index, scrape_status, summary_status]
+      properties:
+        chapter_index:
+          type: integer
+          example: 2
+        title:
+          type: [string, "null"]
+          example: The Iron Gate
+        scrape_status:
+          $ref: "#/components/schemas/ScrapeStatus"
+        summary_status:
+          $ref: "#/components/schemas/SummaryStatus"
+        volume:
+          type: [string, "null"]
+          example: Volume 1
+
+    SearchHit:
+      type: object
+      description: >
+        LEGACY Phase 0 search row — superseded by SearchResult (Phase 2-B).
+        Kept so the additive-contract rule holds; /api/search no longer
+        serializes it.
+      required: [chapter_id, novel_id, chapter_index, snippet]
+      properties:
+        chapter_id:
+          type: integer
+          example: 12
+        novel_id:
+          type: integer
+          example: 1
+        chapter_index:
+          type: integer
+          example: 2
+        title:
+          type: [string, "null"]
+          example: The Iron Gate
+        snippet:
+          type: string
+          description: FTS5 snippet of cleaned_text with <mark> hits.
+          example: "the <mark>iron gate</mark> groaned open"
+
+    # ----- Phase 2-B additions (scored search + export file serving) -----
+
+    SearchResult:
+      type: object
+      description: One full-text search hit with its bm25 rank.
+      required: [chapter_id, novel_id, chapter_index, snippet, score]
+      properties:
+        chapter_id:
+          type: integer
+          example: 12
+        novel_id:
+          type: integer
+          example: 1
+        chapter_index:
+          type: integer
+          example: 2
+        chapter_title:
+          type: [string, "null"]
+          example: The Iron Gate
+        snippet:
+          type: string
+          description: FTS5 snippet of the matching column with <mark> hits.
+          example: "the <mark>iron gate</mark> groaned open"
+        score:
+          type: number
+          format: double
+          description: >
+            Negated FTS5 bm25() rank — HIGHER is a BETTER match. Results are
+            score-ordered (best first), ties broken by novel then chapter
+            index.
+          example: 1.7986
+
+    ExportFile:
+      type: object
+      description: >
+        Export row enriched with file-serving metadata (basename, size,
+        media type, on-disk existence) so the UI can offer Download/Read
+        without touching the filesystem.
+      required: [id, job_id, format, content_mode, file_path, file_name, content_type, exists, created_at]
+      properties:
+        id:
+          type: integer
+          example: 3
+        job_id:
+          type: integer
+          example: 7
+        format:
+          $ref: "#/components/schemas/ExportFormat"
+        content_mode:
+          $ref: "#/components/schemas/ContentMode"
+        file_path:
+          type: string
+          description: Stored path, exactly as in the exports table.
+          example: C:/Apps/novel/exports/rebirth-j7-20260101-121000.epub
+        file_name:
+          type: string
+          description: Basename of file_path (Content-Disposition download name).
+          example: rebirth-j7-20260101-121000.epub
+        size_bytes:
+          type: [integer, "null"]
+          description: File size in bytes; null when the file is missing on disk.
+          example: 48213
+        content_type:
+          type: string
+          description: Media type served by GET /api/exports/{id}/file.
+          enum: [application/epub+zip, application/pdf, text/plain]
+          example: application/epub+zip
+        exists:
+          type: boolean
+          description: False when the artifact has been deleted from disk.
+          example: true
+        created_at:
+          type: string
+          example: "2026-01-01 12:10:00"
+
+    ExportListResponse:
+      type: object
+      description: Export history (per job via ?job_id=, or the whole library).
+      required: [exports, total]
+      properties:
+        exports:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExportFile"
+        total:
+          type: integer
+          description: Mirrors len(exports) (no pagination in Phase 2).
+          example: 1
+
+    # ----- request bodies -----
+    AddNovelRequest:
+      type: object
+      required: [source_url]
+      properties:
+        source_url:
+          type: string
+          example: https://example.com/novel/rebirth
+        title:
+          type: [string, "null"]
+          example: Rebirth of the Ledger
+        author:
+          type: [string, "null"]
+          example: Anonymous
+
+    CreateJobRequest:
+      type: object
+      required: [novel_id, start_chapter_index, end_chapter_index]
+      properties:
+        novel_id:
+          type: integer
+          example: 1
+        start_chapter_index:
+          type: integer
+          minimum: 1
+          example: 1
+        end_chapter_index:
+          type: integer
+          minimum: 1
+          description: Must be >= start_chapter_index (validated, 422 otherwise).
+          example: 10
+        output_mode:
+          allOf:
+            - $ref: "#/components/schemas/OutputMode"
+          default: SUMMARY
+        preset_id:
+          type: string
+          nullable: true
+        custom_prompt:
+          type: string
+          nullable: true
+        provider_id:
+          type: string
+          nullable: true
+        provider_ids:
+          type: array
+          maxItems: 5
+          nullable: true
+          description: >-
+            Multi-provider mode: split the total `lanes` tab count across
+            these providers in selection order. Takes precedence over
+            `provider_id` when present.
+          items: { type: string }
+        language:
+          type: string
+          nullable: true
+        length_target:
+          type: string
+          nullable: true
+        lanes:
+          type: integer
+          minimum: 1
+          maximum: 50
+          nullable: true
+        batching:
+          type: boolean
+          nullable: true
+        split_long_chapters:
+          type: boolean
+          nullable: true
+        glossary_enabled:
+          type: boolean
+          nullable: true
+
+    CreateExportRequest:
+      type: object
+      required: [job_id, format, content_mode]
+      properties:
+        job_id:
+          type: integer
+          example: 7
+        format:
+          $ref: "#/components/schemas/ExportFormat"
+        content_mode:
+          $ref: "#/components/schemas/ContentMode"
+        start_chapter_index:
+          type: [integer, "null"]
+          description: Inclusive start chapter index (null = job start).
+        end_chapter_index:
+          type: [integer, "null"]
+          description: Inclusive end chapter index (null = job end).
+        include_highlights:
+          type: boolean
+          description: Whether to include reader highlights.
+          default: false
+        include_notes:
+          type: boolean
+          description: Whether to include reader notes.
+          default: false
+        one_chapter_per_page:
+          type: boolean
+          description: Whether to force page breaks before chapters.
+          default: true
+        template_choice:
+          type: [string, "null"]
+          description: Optional template name or layout choice.
+
+    ExportTask:
+      type: object
+      required: [id, job_id, format, content_mode, status, progress, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        job_id:
+          type: integer
+        format:
+          $ref: "#/components/schemas/ExportFormat"
+        content_mode:
+          $ref: "#/components/schemas/ContentMode"
+        status:
+          type: string
+          enum: [pending, processing, completed, failed, cancelled]
+        progress:
+          type: number
+          description: Progress from 0.0 to 1.0.
+        current_chapter:
+          type: [integer, "null"]
+        total_chapters:
+          type: [integer, "null"]
+        message:
+          type: [string, "null"]
+        export:
+          $ref: "#/components/schemas/Export"
+        error:
+          type: [string, "null"]
+        created_at:
+          type: string
+        updated_at:
+          type: string
+
+    ExportTaskResponse:
+      type: object
+      required: [task]
+      properties:
+        task:
+          $ref: "#/components/schemas/ExportTask"
+
+    ExportPreviewRequest:
+      type: object
+      required: [job_id, format, content_mode]
+      properties:
+        job_id:
+          type: integer
+        format:
+          $ref: "#/components/schemas/ExportFormat"
+        content_mode:
+          $ref: "#/components/schemas/ContentMode"
+        start_chapter_index:
+          type: [integer, "null"]
+        end_chapter_index:
+          type: [integer, "null"]
+        include_highlights:
+          type: boolean
+        include_notes:
+          type: boolean
+        one_chapter_per_page:
+          type: boolean
+        template_choice:
+          type: [string, "null"]
+        sample_chapters:
+          type: integer
+          default: 3
+
+    ExportPreviewResponse:
+      type: object
+      required: [html, total_chapters, sample_chapters]
+      properties:
+        html:
+          type: string
+        total_chapters:
+          type: integer
+        sample_chapters:
+          type: integer
+
+    UpdateSettingRequest:
+      type: object
+      required: [key, value]
+      properties:
+        key:
+          type: string
+          example: summarizer.provider
+        value:
+          type: string
+          description: JSON-encoded string.
+          example: '{"name":"user-custom-chat","url":"https://user-ai-site.example.com"}'
+
+    # ----- Phase 1-A additions (scrape endpoint) -----
+    ScrapeRequest:
+      type: object
+      required: [novel_id]
+      properties:
+        novel_id:
+          type: integer
+          example: 1
+        start_chapter_index:
+          type: [integer, "null"]
+          description: Inclusive lower bound (null = from the first chapter).
+          example: 1
+        end_chapter_index:
+          type: [integer, "null"]
+          description: Inclusive upper bound; must be >= start_chapter_index when both are set (422 otherwise).
+          example: 10
+        chapter_indexes:
+          type: [array, "null"]
+          description: >
+            Reader v4 (additive): scrape exactly these chapters and ignore the
+            two bounds above. De-duplicated, processed ascending; an empty
+            list is 422.
+          items:
+            type: integer
+            minimum: 0
+          example: [3, 4, 9]
+
+    # ----- response bodies -----
+    HealthResponse:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+          example: "1.0.0"
+
+    NovelsResponse:
+      type: object
+      required: [novels]
+      properties:
+        novels:
+          type: array
+          items:
+            $ref: "#/components/schemas/NovelWithProgress"
+
+    AddNovelResponse:
+      type: object
+      required: [novel, toc]
+      properties:
+        novel:
+          $ref: "#/components/schemas/Novel"
+        toc:
+          type: array
+          description: TOC preview scraped from the source site.
+          items:
+            $ref: "#/components/schemas/TocEntry"
+
+    NovelDetailResponse:
+      type: object
+      required: [novel, chapters]
+      properties:
+        novel:
+          $ref: "#/components/schemas/NovelWithProgress"
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/Chapter"
+
+    TocResponse:
+      type: object
+      required: [novel_id, chapters]
+      properties:
+        novel_id:
+          type: integer
+          example: 1
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/TocEntry"
+
+    JobsResponse:
+      type: object
+      required: [jobs]
+      properties:
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobWithProgress"
+
+    JobDetailResponse:
+      type: object
+      required: [job, logs]
+      properties:
+        job:
+          $ref: "#/components/schemas/Job"
+        logs:
+          type: array
+          description: Most recent log lines, newest first.
+          items:
+            $ref: "#/components/schemas/JobLog"
+        units:
+          type: array
+          description: >
+            Durable engine (additive): persisted per-chapter work units,
+            ascending by chapter index.
+          items:
+            $ref: "#/components/schemas/JobWorkUnit"
+
+    AckResponse:
+      type: object
+      required: [ok, detail]
+      properties:
+        ok:
+          type: boolean
+          default: true
+          example: true
+        detail:
+          type: string
+          default: accepted
+          example: shutdown requested
+
+    ResetCircuitResponse:
+      type: object
+      required: [reset]
+      properties:
+        reset:
+          type: boolean
+          description: True when the current guard's circuit was reset.
+          example: true
+        reason:
+          type: string
+          nullable: true
+          description: >
+            Null on a successful reset; a short human-readable explanation
+            (e.g. "no active guard") when there was nothing to reset.
+          example: null
+
+    FalseAlarmRequest:
+      type: object
+      required: [pattern]
+      description: >
+        Body of POST /api/summarizer/false-alarm (Round 1, additive).
+        One-click "this was a false alarm, resume and ignore this pattern"
+        after a limit-banner pause.
+      properties:
+        pattern:
+          type: string
+          minLength: 1
+          description: >
+            The matched marker (or any word-bounded regex) to append to the
+            provider's quota_detect.ignore_patterns.
+          example: slow down
+        job_id:
+          type: integer
+          nullable: true
+          description: Optional paused job to resume in the same call.
+          example: 12
+
+    FalseAlarmResponse:
+      type: object
+      required: [ignored_pattern, ignore_patterns, resumed, detail]
+      properties:
+        ignored_pattern:
+          type: string
+          example: slow down
+        ignore_patterns:
+          type: array
+          items:
+            type: string
+          description: The provider's full ignore list after the update.
+        resumed:
+          type: boolean
+          description: True when job_id was given and the resume succeeded.
+        detail:
+          type: string
+          example: pattern ignored; resume accepted
+
+    DeleteNovelResponse:
+      type: object
+      required: [novel_id, chapters, jobs, job_logs, exports, glossary_terms, reading_progress]
+      description: >
+        Cascade report of DELETE /api/novels/{id} (Phase 4-B): the rows
+        removed per dependent table. All counts are non-negative integers
+        (0 when the table had nothing to remove for this novel).
+      properties:
+        novel_id:
+          type: integer
+          description: The id of the novel that was deleted.
+          example: 1
+        chapters:
+          type: integer
+          description: Chapter rows removed (chapters_fts stays in sync via its triggers).
+          example: 120
+        jobs:
+          type: integer
+          description: Job rows removed.
+          example: 3
+        job_logs:
+          type: integer
+          description: job_logs rows removed (the deleted jobs' logs).
+          example: 214
+        exports:
+          type: integer
+          description: exports rows removed (the deleted jobs' export history).
+          example: 2
+        glossary_terms:
+          type: integer
+          description: glossary rows removed.
+          example: 48
+        reading_progress:
+          type: integer
+          description: reading_progress rows removed.
+          example: 1
+
+    ExportResponse:
+      type: object
+      required: [export]
+      properties:
+        export:
+          $ref: "#/components/schemas/Export"
+
+    SummaryResponse:
+      type: object
+      required: [novel_id, chapter_index, summary_text]
+      properties:
+        novel_id:
+          type: integer
+          example: 1
+        chapter_index:
+          type: integer
+          example: 4
+        title:
+          type: [string, "null"]
+          example: The Iron Gate
+        summary_text:
+          type: string
+          example: Lin Feng breaches the iron gate and meets the elder.
+        summarized_at:
+          type: [string, "null"]
+          example: "2026-01-01 12:04:30"
+
+    SearchResponse:
+      type: object
+      required: [query, results]
+      properties:
+        query:
+          type: string
+          example: iron gate
+        novel_id:
+          type: [integer, "null"]
+          example: 1
+        results:
+          type: array
+          description: "Phase 2-B: SearchResult items (score-ranked, best first)."
+          items:
+            $ref: "#/components/schemas/SearchResult"
+
+    SettingsResponse:
+      type: object
+      required: [settings]
+      properties:
+        settings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Setting"
+
+    # ----- Phase 1-A additions (scrape endpoint) -----
+    ScrapeFailure:
+      type: object
+      description: One chapter-level failure (never aborts the run).
+      required: [chapter_index, error_code]
+      properties:
+        chapter_index:
+          type: integer
+          example: 7
+        error_code:
+          type: string
+          description: >
+            chapters.error_code vocabulary: HTTP_404, HTTP_403,
+            CLOUDFLARE_BLOCK, TIMEOUT, PARSE_ERROR, EMPTY_CONTENT, NETWORK,
+            UNKNOWN.
+          example: HTTP_404
+        error_message:
+          type: [string, "null"]
+          example: HTTP 404
+
+    ScrapeResponse:
+      type: object
+      required: [novel_id, requested, scraped, skipped, failed, failures]
+      properties:
+        novel_id:
+          type: integer
+          example: 1
+        requested:
+          type: integer
+          minimum: 0
+          description: Chapter rows found in the requested range.
+          example: 10
+        scraped:
+          type: integer
+          minimum: 0
+          example: 8
+        skipped:
+          type: integer
+          minimum: 0
+          description: Chapters already cached (never re-fetched).
+          example: 1
+        failed:
+          type: integer
+          minimum: 0
+          example: 1
+        failures:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScrapeFailure"
+
+    # ----- Phase 1-B additions (summarizer diagnostics & limits) -----
+
+    SelectorAlternative:
+      type: object
+      required: [selector, match_count]
+      properties:
+        selector:
+          type: string
+          example: textarea
+        match_count:
+          type: integer
+          minimum: 0
+          example: 1
+
+    SelectorCheckResult:
+      type: object
+      description: Probe result for one selector key of the provider config.
+      required: [key, selector, alternatives]
+      properties:
+        key:
+          type: string
+          example: input
+        selector:
+          type: string
+          description: Raw configured value (comma-separated alternatives).
+          example: "textarea, [contenteditable='true']"
+        alternatives:
+          type: array
+          items:
+            $ref: "#/components/schemas/SelectorAlternative"
+        matched_selector:
+          type: [string, "null"]
+          description: First alternative that matched anything (null = none).
+          example: textarea
+        match_count:
+          type: integer
+          minimum: 0
+          description: Matches of the matched alternative.
+          example: 1
+        visible:
+          type: boolean
+          description: Whether the matched alternative's first element is visible.
+          example: true
+
+    SummarizerDoctorReport:
+      type: object
+      required: [url, provider_name, status]
+      properties:
+        url:
+          type: string
+          example: https://user-ai-site.example.com
+        provider_name:
+          type: string
+          example: user-custom-chat
+        status:
+          type: string
+          description: ready | login_required | selectors_stale | unreachable | error
+          enum: [ready, login_required, selectors_stale, unreachable, error]
+          example: selectors_stale
+        message:
+          type: string
+          example: "2 selector key(s) match nothing: send_button, stop_button."
+        logged_in:
+          type: [boolean, "null"]
+          example: true
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/SelectorCheckResult"
+        screenshot_path:
+          type: [string, "null"]
+          example: C:/Users/me/AppData/Roaming/NovelSummary/artifacts/doctor-20261122-101500/doctor-101500.png
+        html_path:
+          type: [string, "null"]
+          example: C:/Users/me/AppData/Roaming/NovelSummary/artifacts/doctor-20261122-101500/doctor-101500.html
+        stages:
+          type: array
+          items:
+            $ref: "#/components/schemas/DoctorStageResult"
+        proposed_selectors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: "#/components/schemas/SelectorCandidate"
+        response_ms:
+          type: [integer, "null"]
+        mini_reply:
+          type: [string, "null"]
+
+    SummarizerLimitsResponse:
+      type: object
+      description: Anti-abuse guard usage vs. caps (latest run counters + persisted daily quota).
+      required: [provider_name, url, quota_date, daily_quota]
+      properties:
+        provider_name:
+          type: string
+          example: user-custom-chat
+        url:
+          type: string
+          example: https://user-ai-site.example.com
+        guard_active:
+          type: boolean
+          description: Whether a guard instance exists in this process (a run has happened).
+          example: true
+        quota_date:
+          type: string
+          description: UTC calendar day (YYYY-MM-DD) the counters belong to.
+          example: "2026-11-22"
+        min_interval_seconds:
+          type: integer
+          example: 20
+        cooldown_calls:
+          type: integer
+          example: 8
+        cooldown_seconds:
+          type: integer
+          example: 180
+        daily_quota:
+          type: integer
+          example: 40
+        chats_created_today:
+          type: integer
+          example: 3
+        quota_remaining:
+          type: integer
+          example: 37
+        sends_made:
+          type: integer
+          description: Sends made by the latest job run in this process.
+          example: 12
+        chats_since_cooldown:
+          type: integer
+          example: 3
+        cooldowns_applied:
+          type: integer
+          example: 0
+        circuit_open:
+          type: boolean
+          example: false
+        circuit_reason:
+          type: [string, "null"]
+          example: null
+        consecutive_failures:
+          type: integer
+          example: 0
+        total_failures:
+          type: integer
+          example: 1
+        cache_entries:
+          type: integer
+          example: 4
+        cache_hits:
+          type: integer
+          example: 0
+
+    Error:
+      type: object
+      description: Common error envelope ("detail" is a string; FastAPI 422 bodies carry an array — summarized as a string in Phase 0 docs).
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          example: Missing or invalid bearer token
+
+    # ----- Phase 1: Scraper v2 additions -----
+
+    ChangedChapterInfo:
+      type: object
+      required: [chapter_index, reason]
+      properties:
+        chapter_index: { type: integer }
+        old_title: { type: [string, "null"] }
+        new_title: { type: [string, "null"] }
+        old_url: { type: [string, "null"] }
+        new_url: { type: [string, "null"] }
+        reason: { type: string }
+
+    CheckChaptersResponse:
+      type: object
+      required: [novel_id, total_remote, added_count, changed_count, checked_at]
+      properties:
+        novel_id: { type: integer }
+        total_remote: { type: integer }
+        added_count: { type: integer }
+        changed_count: { type: integer }
+        new_chapters:
+          type: array
+          items: { $ref: "#/components/schemas/TocEntry" }
+        changed_chapters:
+          type: array
+          items: { $ref: "#/components/schemas/ChangedChapterInfo" }
+        warnings:
+          type: array
+          items: { type: string }
+        checked_at: { type: string }
+
+    CheckAllNovelsResponse:
+      type: object
+      required: [results, total_new, checked_at]
+      properties:
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/CheckChaptersResponse" }
+        total_new: { type: integer }
+        checked_at: { type: string }
+
+    ScraperAdapterInfo:
+      type: object
+      required: [name, kind, domains]
+      properties:
+        name: { type: string }
+        kind:
+          type: string
+          enum: [builtin, config, generic]
+        domains:
+          type: array
+          items: { type: string }
+        source_path: { type: [string, "null"] }
+
+    ScraperAdaptersResponse:
+      type: object
+      required: [adapters, user_adapters_dir]
+      properties:
+        adapters:
+          type: array
+          items: { $ref: "#/components/schemas/ScraperAdapterInfo" }
+        user_adapters_dir: { type: string }
+
+    # ----- Phase 1-C additions (quick provider check) -----
+
+    SummarizerDoctorCheck:
+      type: object
+      description: One lightweight provider check (name "config" or "url_reachable").
+      required: [name, ok, detail]
+      properties:
+        name:
+          type: string
+          description: >
+            "config" — the summarizer.provider JSON shape validation (same
+            rules as PUT /api/settings); "url_reachable" — reachability probe
+            of the configured URL (HEAD with GET fallback, 3 s timeout; ANY
+            HTTP response counts as reachable).
+          enum: [config, url_reachable]
+          example: config
+        ok:
+          type: boolean
+          example: true
+        detail:
+          type: string
+          description: Human-readable one-line result of the check.
+          example: provider config valid (user-custom-chat)
+
+    SummarizerDoctorResponse:
+      type: object
+      description: >
+        Quick settings-level doctor for the summarizer.provider row (Phase
+        1-C, GET /api/summarizer/provider-check). Always 200 — failing checks
+        are reported, not thrown; ok is true only when every check passed.
+        Distinct from the browser-based selector doctor
+        (GET /api/summarizer/doctor, SummarizerDoctorReport).
+      required: [ok, checks, checked_at]
+      properties:
+        ok:
+          type: boolean
+          description: True when every check reported ok.
+          example: true
+        url:
+          type: [string, "null"]
+          description: Configured provider URL (null when the config is invalid/absent).
+          example: https://user-ai-site.example.com
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/SummarizerDoctorCheck"
+        checked_at:
+          type: string
+          description: UTC timestamp (isoformat, second precision) when the checks ran.
+          example: "2026-11-22T00:00:00+00:00"
+      ReaderAnnotationMode:
+        type: string
+        enum: [summary, original]
+      ReaderAnnotationKind:
+        type: string
+        enum: [bookmark, highlight, note]
+      ReaderHighlightColor:
+        type: string
+        enum: [yellow, green, blue, pink, purple]
+      ReaderAnnotation:
+        type: object
+        properties:
+          id: { type: integer }
+          novel_id: { type: integer }
+          chapter_index: { type: integer }
+          kind: { $ref: "#/components/schemas/ReaderAnnotationKind" }
+          mode: { $ref: "#/components/schemas/ReaderAnnotationMode" }
+          color:
+            oneOf:
+              - { $ref: "#/components/schemas/ReaderHighlightColor" }
+              - type: "null"
+          start_offset:
+            oneOf: [{ type: integer }, type: "null"]
+          end_offset:
+            oneOf: [{ type: integer }, type: "null"]
+          excerpt:
+            oneOf: [{ type: string }, type: "null"]
+          note:
+            oneOf: [{ type: string }, type: "null"]
+          position: { type: number }
+          created_at: { type: string }
+          updated_at: { type: string }
+      ReaderAnnotationListResponse:
+        type: object
+        properties:
+          annotations:
+            type: array
+            items:
+              $ref: "#/components/schemas/ReaderAnnotation"
+      CreateReaderAnnotationRequest:
+        type: object
+        required: [novel_id, chapter_index, kind]
+        properties:
+          novel_id: { type: integer }
+          chapter_index: { type: integer }
+          kind: { $ref: "#/components/schemas/ReaderAnnotationKind" }
+          mode: { $ref: "#/components/schemas/ReaderAnnotationMode" }
+          color: { $ref: "#/components/schemas/ReaderHighlightColor" }
+          start_offset: { type: integer }
+          end_offset: { type: integer }
+          excerpt: { type: string }
+          note: { type: string }
+          position: { type: number }
+      UpdateReaderAnnotationRequest:
+        type: object
+        properties:
+          color: { $ref: "#/components/schemas/ReaderHighlightColor" }
+          note: { type: string }
+      UpsertReadingProgressRequest:
+        type: object
+        required: [chapter_index]
+        properties:
+          chapter_index: { type: integer }
+          position: { type: number }
+          reading_mode:
+            type: string
+            enum: [summary, original]
+      ReaderProgressResponse:
+        type: object
+        properties:
+          positions:
+            type: array
+            items:
+              $ref: "#/components/schemas/ReadingProgressRow"
+          last:
+            oneOf:
+              - { $ref: "#/components/schemas/ReadingProgressRow" }
+              - type: "null"
+      ReadingProgressRow:
+        type: object
+        properties:
+          id: { type: integer }
+          novel_id: { type: integer }
+          chapter_index: { type: integer }
+          position: { type: number }
+          reading_mode:
+            type: string
+            enum: [summary, original]
+          updated_at: { type: string }
+      ChapterContentResponse:
+        type: object
+        properties:
+          novel_id: { type: integer }
+          chapter_index: { type: integer }
+          title:
+            oneOf: [{ type: string }, type: "null"]
+          text: { type: string }
+          word_count: { type: integer }
+
+      # ----- reader v4 (additive) — models used by the new paths above -------
+      UpdateNovelRequest:
+        type: object
+        description: >
+          Every field is optional. Omitted = unchanged. An empty title/author
+          clears it; an empty cover_url removes the stored cover.
+        properties:
+          title:
+            type: [string, "null"]
+            maxLength: 300
+          author:
+            type: [string, "null"]
+            maxLength: 200
+          cover_url:
+            type: [string, "null"]
+            description: http(s) URL; downloaded and validated by the sidecar.
+
+      ReaderLastSession:
+        type: object
+        required: [novel_id, novel_title, chapter_index, reading_mode, updated_at]
+        properties:
+          novel_id: { type: integer }
+          novel_title: { type: string }
+          chapter_index: { type: integer }
+          reading_mode:
+            type: string
+            enum: [summary, original]
+          updated_at: { type: string }
+
+      ReaderLastSessionResponse:
+        type: object
+        required: [session]
+        properties:
+          session:
+            oneOf:
+              - { $ref: "#/components/schemas/ReaderLastSession" }
+              - type: "null"
+
+      RefreshChapterRequest:
+        type: object
+        properties:
+          force:
+            type: boolean
+            default: false
+            description: Clear the in-memory answer cache before re-summarizing.
+
+      RefreshChapterResponse:
+        type: object
+        required: [job, reused, cache_cleared]
+        properties:
+          job:
+            $ref: "#/components/schemas/Job"
+          reused:
+            type: boolean
+            description: True when an active job already covered the chapter.
+          cache_cleared:
+            type: integer
+            minimum: 0
+
+      TtsVoiceInfo:
+        type: object
+        required: [id, name, locale, gender]
+        properties:
+          id: { type: string, example: en-US-AriaNeural }
+          name: { type: string, example: Aria }
+          locale: { type: string, example: en-US }
+          gender:
+            type: [string, "null"]
+            example: Female
+
+      TtsVoicesResponse:
+        type: object
+        required: [voices, engine, online]
+        properties:
+          voices:
+            type: array
+            items:
+              $ref: "#/components/schemas/TtsVoiceInfo"
+          engine:
+            type: string
+            enum: [edge, unavailable]
+          online:
+            type: boolean
+
+      TtsSpeakRequest:
+        type: object
+        required: [text]
+        properties:
+          text:
+            type: string
+            maxLength: 5000
+          voice:
+            type: [string, "null"]
+            example: en-US-AriaNeural
+          rate:
+            type: number
+            minimum: 0.5
+            maximum: 3
+            default: 1
+
+      ProviderPreset:
+        type: object
+        required: [id, name, url, selectors, timing, builtin, applied, verified]
+        properties:
+          id: { type: string, example: chatgpt }
+          name: { type: string, example: ChatGPT }
+          url: { type: string, example: https://chatgpt.com/ }
+          selectors:
+            type: object
+            additionalProperties: { type: string }
+          timing:
+            type: object
+            additionalProperties: { type: number }
+          builtin: { type: boolean }
+          applied: { type: boolean }
+          verified:
+            type: boolean
+            description: False when the selectors still need a live doctor pass.
+
+      ProviderPresetListResponse:
+        type: object
+        required: [presets, applied_id]
+        properties:
+          presets:
+            type: array
+            items:
+              $ref: "#/components/schemas/ProviderPreset"
+          applied_id:
+            type: [string, "null"]
+            example: chatgpt
+
+    SelectorCandidate:
+      type: object
+      required: [key, selector]
+      properties:
+        key: { type: string }
+        selector: { type: string }
+        strategy: { type: string }
+        score: { type: number }
+        reason: { type: string }
+        match_count: { type: integer }
+        visible: { type: boolean }
+
+    DoctorStageResult:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string }
+        status:
+          type: string
+          enum: [pass, fail, warn, skipped]
+        detail: { type: string }
+        suggested_fix: { type: [string, "null"] }
+        duration_ms: { type: [integer, "null"] }
+
+    AutomationStep:
+      type: object
+      required: [id, job_id, step, status, detail, created_at]
+      properties:
+        id: { type: integer }
+        job_id: { type: integer }
+        chapter_index: { type: [integer, "null"] }
+        provider_id: { type: [string, "null"] }
+        step: { type: string }
+        status: { type: string }
+        detail: { type: string }
+        duration_ms: { type: [integer, "null"] }
+        screenshot_path: { type: [string, "null"] }
+        created_at: { type: string }
+
+    JobAutomationStepsResponse:
+      type: object
+      required: [job_id, steps]
+      properties:
+        job_id: { type: integer }
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/AutomationStep"
+
+    ProviderHealthRecord:
+      type: object
+      required: [provider_id, provider_name, url]
+      properties:
+        provider_id: { type: string }
+        provider_name: { type: string }
+        url: { type: string }
+        last_doctor_status: { type: [string, "null"] }
+        last_doctor_at: { type: [string, "null"] }
+        last_doctor_message: { type: [string, "null"] }
+        total_attempts: { type: integer }
+        success_count: { type: integer }
+        failure_count: { type: integer }
+        success_rate: { type: [number, "null"] }
+        avg_response_ms: { type: [integer, "null"] }
+        last_error: { type: [string, "null"] }
+        updated_at: { type: [string, "null"] }
+
+    ProviderHealthListResponse:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderHealthRecord"
+        active_provider_id: { type: [string, "null"] }
+
+    AcceptDoctorSelectorsRequest:
+      type: object
+      required: [selectors]
+      properties:
+        selectors:
+          type: object
+          additionalProperties: { type: string }
+        mark_verified: { type: boolean }
+
+    DuplicatePresetRequest:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        name: { type: [string, "null"] }
+
+    ImportPresetRequest:
+      type: object
+      required: [profile]
+      properties:
+        profile: { type: object }
+        overwrite: { type: boolean }
+
+    SummarySections:
+      type: object
+      properties:
+        key_events:
+          type: array
+          items: { type: string }
+        characters:
+          type: array
+          items: { type: string }
+        cliffhanger: { type: [string, "null"] }
+
+    SummaryPreset:
+      type: object
+      required: [id, label, template]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        description: { type: string }
+        template: { type: string }
+        length_target: { type: string }
+        builtin: { type: boolean }
+        customized: { type: boolean }
+
+    SummaryPresetsResponse:
+      type: object
+      required: [presets, default_id, variables, output_contract]
+      properties:
+        presets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SummaryPreset"
+        default_id: { type: string }
+        variables:
+          type: array
+          items: { type: string }
+        output_contract: { type: string }
+
+    UpdateSummaryPresetRequest:
+      type: object
+      required: [template]
+      properties:
+        template: { type: string }
+
+    PresetPreviewRequest:
+      type: object
+      required: [preset_id, chapter_text]
+      properties:
+        preset_id: { type: string }
+        template: { type: [string, "null"] }
+        chapter_title: { type: [string, "null"] }
+        chapter_index: { type: integer }
+        chapter_text: { type: string }
+        novel_title: { type: string }
+        language: { type: string }
+        length_target: { type: [string, "null"] }
+        glossary: { type: [string, "null"] }
+
+    PresetPreviewResponse:
+      type: object
+      required: [preset_id, prompt, prompt_chars]
+      properties:
+        preset_id: { type: string }
+        prompt: { type: string }
+        prompt_chars: { type: integer }
+        warnings:
+          type: array
+          items: { type: string }
+
+    SummaryVersion:
+      type: object
+      required: [id, chapter_id, novel_id, chapter_index, preset, version, summary_text]
+      properties:
+        id: { type: integer }
+        chapter_id: { type: integer }
+        novel_id: { type: integer }
+        chapter_index: { type: integer }
+        preset: { type: string }
+        version: { type: integer }
+        summary_text: { type: string }
+        summary_html: { type: [string, "null"] }
+        sections:
+          $ref: "#/components/schemas/SummarySections"
+        source: { type: string }
+        rating: { type: [integer, "null"] }
+        created_at: { type: string }
+
+    SummaryVersionsResponse:
+      type: object
+      required: [chapter_id, versions]
+      properties:
+        chapter_id: { type: integer }
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SummaryVersion"
+
+    RegenerateSummaryRequest:
+      type: object
+      properties:
+        preset_id: { type: [string, "null"] }
+        restore_version: { type: [integer, "null"] }
+        instructions: { type: [string, "null"] }
+
+    SummaryFeedbackRequest:
+      type: object
+      required: [rating]
+      properties:
+        rating: { type: integer }
+
+    PresetStat:
+      type: object
+      required: [preset_id, label]
+      properties:
+        preset_id: { type: string }
+        label: { type: string }
+        chapters: { type: integer }
+        up: { type: integer }
+        down: { type: integer }
+        avg_chars: { type: number }
+        score: { type: number }
+
+    PresetStatsResponse:
+      type: object
+      required: [stats]
+      properties:
+        stats:
+          type: array
+          items:
+            $ref: "#/components/schemas/PresetStat"
+
+    NovelQualitySettings:
+      type: object
+      required: [novel_id, preset_id]
+      properties:
+        novel_id: { type: integer }
+        preset_id: { type: string }
+        output_language: { type: string }
+        summary_length: { type: string }
+        glossary_enabled: { type: boolean }
+        batching_enabled: { type: boolean }
+        split_long_chapters: { type: boolean }
+
+    UpdateNovelQualitySettingsRequest:
+      type: object
+      properties:
+        preset_id: { type: [string, "null"] }
+        output_language: { type: [string, "null"] }
+        summary_length: { type: [string, "null"] }
+        glossary_enabled: { type: [boolean, "null"] }
+        batching_enabled: { type: [boolean, "null"] }
+        split_long_chapters: { type: [boolean, "null"] }
+
+    RegenerateSummaryResponse:
+      type: object
+      properties:
+        job:
+          $ref: "#/components/schemas/Job"
+        chapter:
+          $ref: "#/components/schemas/Chapter"
+        restored: { type: boolean }
+        detail: { type: string }
+
+    GlossaryTermsResponse:
+      type: object
+      required: [novel_id, terms]
+      properties:
+        novel_id: { type: integer }
+        terms:
+          type: array
+          items:
+            $ref: "#/components/schemas/GlossaryTerm"
+
+    UserGlossaryTermRequest:
+      type: object
+      required: [term]
+      properties:
+        term: { type: string }
+        definition: { type: [string, "null"] }
+        term_type: { type: [string, "null"] }
+
+    Collection:
+      type: object
+      required: [id, name, sort_order, created_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        sort_order: { type: integer }
+        created_at: { type: string }
+        novel_count: { type: integer }
+
+    CreateCollectionRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: [string, "null"] }
+
+    UpdateCollectionRequest:
+      type: object
+      properties:
+        name: { type: [string, "null"] }
+        description: { type: [string, "null"] }
+        sort_order: { type: [integer, "null"] }
+
+    CollectionsResponse:
+      type: object
+      required: [collections]
+      properties:
+        collections:
+          type: array
+          items:
+            $ref: "#/components/schemas/Collection"
+
+    SetNovelCollectionsRequest:
+      type: object
+      required: [collection_ids]
+      properties:
+        collection_ids:
+          type: array
+          items: { type: integer }
+
+    ReorderNovelsRequest:
+      type: object
+      required: [novel_ids]
+      properties:
+        novel_ids:
+          type: array
+          items: { type: integer }
+
+    BulkChapterActionRequest:
+      type: object
+      required: [chapter_indices, action]
+      properties:
+        chapter_indices:
+          type: array
+          items: { type: integer }
+        action:
+          type: string
+          enum: [rescrape, resummarize, delete, mark_read, mark_unread]
+
+    BulkChapterActionResponse:
+      type: object
+      required: [novel_id, action, affected_count]
+      properties:
+        novel_id: { type: integer }
+        action: { type: string }
+        affected_count: { type: integer }
+        job_id: { type: [integer, "null"] }
+        skipped_count:
+          type: integer
+          default: 0
+          description: >-
+            Indices skipped without action (e.g. already SUMMARIZED
+            chapters on resummarize, or indices with no chapter row).
+
+    ProviderLaneAllocation:
+      type: object
+      required: [provider_id, lanes]
+      description: >-
+        Per-provider slice of a multi-provider job's lanes. Stored in
+        JobConfigSnapshot.provider_allocation (snapshot schema itself is
+        not yet mirrored in this file — pre-existing drift).
+      properties:
+        provider_id: { type: string }
+        lanes: { type: integer, minimum: 1, maximum: 50 }
+        browser_id: { type: [string, "null"] }
+        preset_id: { type: [string, "null"] }
+        custom_prompt: { type: [string, "null"] }
+        resolved_prompt_hash: { type: [string, "null"] }
+        profile_hash: { type: [string, "null"] }
+
+    BackupInfo:
+      type: object
+      required: [file_path, filename, size_bytes, created_at, version]
+      properties:
+        file_path: { type: string }
+        filename: { type: string }
+        size_bytes: { type: integer }
+        created_at: { type: string }
+        version: { type: integer }
+
+    BackupExportResponse:
+      type: object
+      required: [backup]
+      properties:
+        backup:
+          $ref: "#/components/schemas/BackupInfo"
+
+    BackupsListResponse:
+      type: object
+      required: [backups]
+      properties:
+        backups:
+          type: array
+          items:
+            $ref: "#/components/schemas/BackupInfo"
+        last_weekly_backup_at: { type: [string, "null"] }
+
+    BackupRestoreResponse:
+      type: object
+      required: [success, message, restored_version]
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        restored_version: { type: integer }
+
+    ImportNovelResponse:
+      type: object
+      required: [novel_id, title, chapter_count, total_words]
+      properties:
+        novel_id: { type: integer }
+        title: { type: string }
+        author: { type: [string, "null"] }
+        chapter_count: { type: integer }
+        total_words: { type: integer }
+
+    SetCoverUrlRequest:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string }
+
+    CoverResponse:
+      type: object
+      required: [novel_id, cover_path]
+      properties:
+        novel_id: { type: integer }
+        cover_path: { type: string }
+
+    BrowserPrerequisite:
+      type: object
+      required: [available, message]
+      properties:
+        available: { type: boolean }
+        channel: { type: [string, "null"] }
+        edge_path: { type: [string, "null"] }
+        chrome_path: { type: [string, "null"] }
+        message: { type: string }
+        active_ai_browser:
+          type: [string, "null"]
+          description: >
+            Round 1 (additive): the ACTIVE AI-automation browser label
+            resolved from browser.ai_choice. Shown in Doctor/onboarding.
+          example: "Microsoft Edge (stable)"
+
+    BrowserInstall:
+      type: object
+      required: [id, browser, channel, path]
+      description: One detected Chromium-family browser (Round 1, additive).
+      properties:
+        id: { type: string, example: "msedge-stable" }
+        browser: { type: string, example: "msedge" }
+        channel: { type: string, example: "stable" }
+        path: { type: string }
+        version: { type: [string, "null"], example: "131.0.2903.86" }
+        label: { type: string, example: "Microsoft Edge" }
+
+    BrowserChoiceInfo:
+      type: object
+      required: [mode]
+      description: The stored browser choice for one purpose (Round 1, additive).
+      properties:
+        mode: { type: string, enum: [auto, browser, custom] }
+        id: { type: [string, "null"], example: "msedge-stable" }
+        path: { type: [string, "null"] }
+
+    BrowserInstallationsResponse:
+      type: object
+      required: [browsers, scraper_choice, ai_choice]
+      description: Body of GET /api/browser/installations (Round 1, additive).
+      properties:
+        browsers:
+          type: array
+          items:
+            $ref: "#/components/schemas/BrowserInstall"
+        scraper_choice:
+          $ref: "#/components/schemas/BrowserChoiceInfo"
+        ai_choice:
+          $ref: "#/components/schemas/BrowserChoiceInfo"
+
+    BrowserValidationRequest:
+      type: object
+      required: [scope]
+      description: >
+        Body of POST /api/browser/validate (Round 1, additive). Validates by
+        LAUNCHING the browser headfully (~2 s) with a throwaway profile.
+      properties:
+        scope: { type: string, enum: [scraper, ai_automation] }
+        browser_id: { type: [string, "null"], example: "chrome-stable" }
+        custom_path: { type: [string, "null"] }
+
+    BrowserValidationResponse:
+      type: object
+      required: [ok, label, message]
+      properties:
+        ok: { type: boolean }
+        version: { type: [string, "null"] }
+        label: { type: string }
+        message: { type: string }
+
+    BootTraceStage:
+      type: object
+      required: [stage, ms_since_start]
+      description: One recorded startup stage (Round 1, additive).
+      properties:
+        stage: { type: string, example: "routers_imported" }
+        ms_since_start: { type: number, example: 812.4 }
+        detail: { type: string }
+
+    BootTraceResponse:
+      type: object
+      required: [process_start_epoch, total_ms, stages]
+      description: >
+        Body of GET /api/system/boot-trace (Round 1, additive). Monotonic ms
+        per boot stage; serves the hidden diagnostics panel.
+      properties:
+        process_start_epoch: { type: number }
+        total_ms: { type: number }
+        stages:
+          type: array
+          items:
+            $ref: "#/components/schemas/BootTraceStage"
+
+    WebView2Prerequisite:
+      type: object
+      required: [available, message]
+      properties:
+        available: { type: boolean }
+        version: { type: [string, "null"] }
+        message: { type: string }
+
+    SystemPrerequisitesResponse:
+      type: object
+      required: [browser, webview2, overall_ok]
+      properties:
+        browser:
+          $ref: "#/components/schemas/BrowserPrerequisite"
+        webview2:
+          $ref: "#/components/schemas/WebView2Prerequisite"
+        overall_ok: { type: boolean }
+
+    CreateSampleNovelResponse:
+      type: object
+      required: [novel_id, title, chapter_count, message]
+      properties:
+        novel_id: { type: integer }
+        title: { type: string }
+        chapter_count: { type: integer }
+        message: { type: string }
+

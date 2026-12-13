@@ -1,0 +1,47 @@
+# NovelSummary sidecar — runtime dependencies.
+# Phase 0: FastAPI stack + SQLite access layer.
+# Phase 1 Agent A (scraping engine):
+#   httpx>=0.27             # httpx-based chapter/TOC fetching
+#   beautifulsoup4>=4.12    # TOC parsing + site-adapter selectors
+#   lxml>=5.0               # BeautifulSoup parser backend (also via trafilatura)
+#   trafilatura>=2.3        # HTML -> clean chapter text (frozen stack decision)
+#   playwright>=1.61        # JS-heavy pages fallback; uses SYSTEM Edge/Chrome
+#                           # (channel msedge/chrome) — no browser download needed
+fastapi>=0.115
+python-multipart>=0.0.20
+uvicorn>=0.30
+pydantic>=2.7
+psutil>=5.9
+httpx>=0.27
+beautifulsoup4>=4.12
+lxml>=5.0
+trafilatura>=2.3
+playwright>=1.61
+tenacity==9.2.1
+readability-lxml==0.9
+PyYAML>=6.0.4
+# Phase 1 Agent C & Phase 7 (export engine) — EPUB/PDF/TXT/MD/HTML generation.
+# PDF export uses the system Edge/Chrome via Playwright page.pdf() (no GTK/WeasyPrint required).
+ebooklib>=0.21          # EPUB export
+pypdf>=5.0              # PDF export (page extraction & two-pass TOC)
+
+# Reader v4 (neural text-to-speech) — Microsoft Edge's read-aloud voices via
+# the community websocket client. No API key. The reader degrades to the OS
+# voices when this package is missing, the network is down, or synthesis
+# fails, so it is never a hard runtime dependency.
+edge-tts>=7.0
+
+# Offline neural voice packs (Kokoro-82M int8 + Piper) — the onnx runtimes
+# only load when a model pack is installed; without a pack these are idle
+# imports and the reader still answers via edge-tts / system voices.
+numpy>=1.26
+onnxruntime>=1.19
+kokoro-onnx>=0.4
+# 2.0 removed the espeak-ng frontend piper packs rely on; keep the 1.13 line.
+sherpa-onnx>=1.13,<2.0
+
+# Phase 1 test dependencies (dev only — not needed by the packaged sidecar):
+#   pytest>=8, pytest-asyncio>=0.25   # asyncio_mode=auto (see pytest.ini files)
+# NEVER run `playwright install` — the summarizer/scraper drive the SYSTEM
+# Edge/Chrome via channel="msedge"/"chrome"; no browser download, ever.
+

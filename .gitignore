@@ -1,0 +1,53 @@
+# Node / frontend
+node_modules/
+frontend/dist/
+*.local
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Sidecar build artifacts (frozen binary is produced by scripts/build-sidecar.ps1)
+sidecar/dist/
+sidecar/build/
+sidecar/*.spec
+src-tauri/binaries/*.exe
+
+# Sidecar GTK3 runtime for WeasyPrint (installed locally via the tschoonj
+# "GTK3-Runtime Win64" installer; never committed — see sidecar/exporter/_gtk.py)
+.gtk3/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local data
+*.db
+*.db-wal
+*.db-shm
+
+# Misc
+.DS_Store
+
+# Pre-phase 2 additions
+sidecar/data/
+sidecar/exports/
+sidecar/.venv-build/
+.env
+*.pem
+*.pfx
+*.key
+.tauri/
+artifacts/
+src-tauri/binaries/
+src-tauri/resources/sidecar/
+.test-data/
+tools/
+*.epub
+
+# dev:web scratch data (scripts/dev-web.mjs)
+.dev-web/
+.agents-run/

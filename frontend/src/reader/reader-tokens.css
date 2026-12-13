@@ -1,0 +1,11 @@
+/* Reader semantic tokens — aliased to Token System v2 (tokens.css). */
+:root,
+[data-theme='dark'],
+[data-theme='sepia'],
+[data-theme='custom'] {
+  --reader-active-pane-accent: var(--accent);
+  --reader-chart-axis: var(--text-secondary);
+  --reader-chart-grid: var(--border-subtle);
+  --reader-chart-bar: var(--chart-1);
+  --reader-chart-label: var(--text-primary);
+}

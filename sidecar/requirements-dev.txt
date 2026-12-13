@@ -1,0 +1,9 @@
+# NovelSummary sidecar — development/test-only dependencies.
+-r requirements.txt
+pytest>=8.2
+pytest-asyncio>=0.25  # REQUIRED: pytest.ini sets asyncio_mode=auto; without
+                      # it every async test fails with "async def functions
+                      # are not natively supported"
+httpx>=0.27
+pypdf>=5     # test-only: asserts on generated PDF pages (test_exporter.py)
+ruff==0.17.6
