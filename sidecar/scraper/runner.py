@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
 
 from contracts.entities import JobLogLevel, ScrapeFailure, ScrapeResponse, ScrapeStatus
 

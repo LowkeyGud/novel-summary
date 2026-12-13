@@ -27,7 +27,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, List, Optional, Tuple, Type, TypeVar
+from typing import Any, Iterator, List, Optional, Sequence, Tuple, Type, TypeVar
 
 from contracts.entities import (
     AutomationStep,
