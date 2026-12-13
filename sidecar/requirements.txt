@@ -24,6 +24,7 @@ PyYAML>=6.0.4
 # PDF export uses the system Edge/Chrome via Playwright page.pdf() (no GTK/WeasyPrint required).
 ebooklib>=0.21          # EPUB export
 pypdf>=5.0              # PDF export (page extraction & two-pass TOC)
+Pillow>=10.0            # cover image validation (sidecar/covers.py); tests import it too
 
 # Reader v4 (neural text-to-speech) — Microsoft Edge's read-aloud voices via
 # the community websocket client. No API key. The reader degrades to the OS
